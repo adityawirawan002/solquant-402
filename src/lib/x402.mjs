@@ -349,6 +349,14 @@ export function buildPaymentRequiredHeader(route, url, feePayer, queryParams = {
               },
               required: ['type', 'method'],
               additionalProperties: false
+            },
+            output: {
+              type: 'object',
+              properties: {
+                type: { type: 'string', const: 'json' },
+                example: { type: 'object' }
+              },
+              required: ['type']
             }
           },
           required: ['input']

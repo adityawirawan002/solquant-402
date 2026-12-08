@@ -257,7 +257,7 @@ export function buildOpenApi(baseUrl = CONFIG.publicBaseUrl) {
         operationId: route.id.replace(/-/g, '_'),
         summary: route.title,
         description: `${route.description} Price: ${route.priceUsd} USDC (${route.priceAtomic} atomic) on Base Mainnet or Solana Mainnet.`,
-        security: [{ x402: [] }],
+        security: [],
         'x-payment-info': {
           protocols: [
             {

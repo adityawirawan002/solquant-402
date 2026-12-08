@@ -256,6 +256,8 @@ test('all five paid routes return 402 with dual-chain v2 PAYMENT-REQUIRED and v1
     assert.equal(schema.properties.input.properties.queryParams.additionalProperties, false);
     assert.deepEqual(schema.properties.input.required, ['type', 'method']);
     assert.deepEqual(schema.required, ['input']);
+    assert.equal(schema.properties.output.properties.type.const, 'json');
+    assert.deepEqual(schema.properties.output.required, ['type']);
     assert.ok(decoded.resource.url.startsWith(BASE), 'challenge resource must be fetchable');
 
     const body = await json(res);
@@ -632,7 +634,7 @@ test('openapi.json is 3.1.0 with five paths plus /mcp and 402 headers', async ()
     assert.ok(spec.paths[path].get.responses['402'].headers['PAYMENT-REQUIRED']);
     assert.ok(spec.paths[path].get.responses['400']);
     const op = spec.paths[path].get;
-    assert.deepEqual(op.security, [{ x402: [] }], path);
+    assert.deepEqual(op.security, [], path);
     assert.ok(op['x-payment-info'], `${path} x-payment-info`);
     assert.equal(op['x-payment-info'].price.mode, 'fixed');
     assert.equal(op['x-payment-info'].price.currency, 'USD');
