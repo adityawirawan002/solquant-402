@@ -17,7 +17,7 @@ import { isValidBase58Address, pqOverheadTable } from '../src/lib/solana-intel.m
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
-const BASE = 'https://solquant-402.moni-craft.workers.dev';
+const BASE = 'https://x402.monis.dpdns.org';
 
 const PAID_ROUTES = ['/x402/perps-hedge', '/x402/pmamm-quote', '/x402/pq-audit', '/x402/swap-route'];
 
