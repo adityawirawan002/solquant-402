@@ -50,8 +50,35 @@ export function buildNetworks(feePayer = CONFIG.fallbackFeePayer) {
 }
 
 export function buildDiscoveryManifest(baseUrl = CONFIG.publicBaseUrl, feePayer = CONFIG.fallbackFeePayer) {
+  const endpoints = ROUTE_LIST.map((route) => ({
+    id: route.id,
+    name: route.title,
+    method: route.method,
+    url: fullUrl(route.path, baseUrl),
+    previewUrl: fullUrl(DISCOVERY_PREVIEW_BY_ROUTE[route.id], baseUrl),
+    description: route.description,
+    price: { amountAtomic: String(route.priceAtomic), amountUsd: route.priceUsd, asset: CONFIG.asset },
+    accepts: [
+      {
+        network: CONFIG.baseNetworkV2,
+        asset: CONFIG.baseAsset,
+        payTo: CONFIG.basePayTo,
+        amountAtomic: String(route.priceAtomic)
+      },
+      {
+        network: CONFIG.networkV2,
+        asset: CONFIG.asset,
+        payTo: CONFIG.payTo,
+        amountAtomic: String(route.priceAtomic)
+      }
+    ],
+    queryParams: route.query,
+    outputExample: route.outputExample
+  }));
   return {
-    version: 2,
+    // x402scan /.well-known/x402 compatibility profile: version is 1 and
+    // `resources` is a flat array of full endpoint URL strings.
+    version: 1,
     x402Version: 2,
     kind: 'resource-server',
     name: 'SOLQUANT-402',
@@ -102,31 +129,11 @@ export function buildDiscoveryManifest(baseUrl = CONFIG.publicBaseUrl, feePayer 
       paymentRequired: 'PAYMENT-REQUIRED',
       paymentResponse: 'PAYMENT-RESPONSE'
     },
-    resources: ROUTE_LIST.map((route) => ({
-      id: route.id,
-      name: route.title,
-      method: route.method,
-      url: fullUrl(route.path, baseUrl),
-      previewUrl: fullUrl(DISCOVERY_PREVIEW_BY_ROUTE[route.id], baseUrl),
-      description: route.description,
-      price: { amountAtomic: String(route.priceAtomic), amountUsd: route.priceUsd, asset: CONFIG.asset },
-      accepts: [
-        {
-          network: CONFIG.baseNetworkV2,
-          asset: CONFIG.baseAsset,
-          payTo: CONFIG.basePayTo,
-          amountAtomic: String(route.priceAtomic)
-        },
-        {
-          network: CONFIG.networkV2,
-          asset: CONFIG.asset,
-          payTo: CONFIG.payTo,
-          amountAtomic: String(route.priceAtomic)
-        }
-      ],
-      queryParams: route.query,
-      outputExample: route.outputExample
-    })),
+    resources: endpoints.map((endpoint) => endpoint.url),
+    endpoints,
+    ownershipProofs: [],
+    instructions:
+      'GET any /x402/* URL without a PAYMENT-SIGNATURE header to receive HTTP 402 plus a base64 PAYMENT-REQUIRED challenge. Sign the exact x402 v2 requirement for Solana Mainnet USDC (solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp) or Base Mainnet USDC (eip155:8453), retry with PAYMENT-SIGNATURE, and read the JSON body. Free samples live under /preview/*; /mcp exposes tools/list and tools/call.',
     previews: [
       { url: fullUrl('/preview/pmamm', baseUrl), description: 'Free pm-AMM sample with preview:true' },
       { url: fullUrl('/preview/pq-audit', baseUrl), description: 'Free PQ audit sample' },
@@ -250,6 +257,23 @@ export function buildOpenApi(baseUrl = CONFIG.publicBaseUrl) {
         operationId: route.id.replace(/-/g, '_'),
         summary: route.title,
         description: `${route.description} Price: ${route.priceUsd} USDC (${route.priceAtomic} atomic) on Base Mainnet or Solana Mainnet.`,
+        security: [{ x402: [] }],
+        'x-payment-info': {
+          protocols: [
+            {
+              x402: {
+                version: 2,
+                scheme: 'exact',
+                networks: [CONFIG.networkV2, CONFIG.baseNetworkV2]
+              }
+            }
+          ],
+          price: {
+            mode: 'fixed',
+            currency: 'USD',
+            amount: (route.priceAtomic / 1e6).toFixed(6)
+          }
+        },
         parameters: queryParameters(route),
         responses: {
           200: {
@@ -283,6 +307,7 @@ export function buildOpenApi(baseUrl = CONFIG.publicBaseUrl) {
     post: {
       operationId: 'mcp_jsonrpc',
       summary: 'MCP JSON-RPC 2.0 discovery endpoint',
+      security: [],
       description:
         'MCP 2025-03-26 JSON-RPC 2.0 endpoint. Supports initialize, tools/list, tools/call and ping for all five SOLQUANT-402 tools.',
       requestBody: {
@@ -306,6 +331,13 @@ export function buildOpenApi(baseUrl = CONFIG.publicBaseUrl) {
       version: CONFIG.version,
       description:
         'Dual-chain x402 v2 + v1 USDC pay-per-call quantitative intelligence gateway (Base Mainnet eip155:8453 + Solana Mainnet) with an MCP JSON-RPC discovery endpoint. Zero API keys.',
+      'x-guidance':
+        'GET any /x402/* path without PAYMENT-SIGNATURE to receive HTTP 402 with a base64 PAYMENT-REQUIRED challenge advertising exact USDC payment on Solana Mainnet (solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp) and Base Mainnet (eip155:8453). Pay, then retry the same URL with PAYMENT-SIGNATURE. Every route accepts optional query parameters shown in the operation. Free previews: /preview/perps-hedge, /preview/pmamm, /preview/pq-audit, /preview/swap-route, /preview/token-safety. MCP tools are listed at POST /mcp with tools/list.',
+      contact: {
+        name: 'SOLQUANT-402',
+        url: 'https://x402.monis.dpdns.org',
+        email: 'tonicaeleana20071994@outlook.com'
+      },
       license: { name: 'MIT' }
     },
     servers: [{ url: baseUrl, description: 'Cloudflare Workers production' }],

@@ -246,7 +246,17 @@ test('all five paid routes return 402 with dual-chain v2 PAYMENT-REQUIRED and v1
     assert.equal(decoded.accepts[1].payTo, CONFIG.basePayTo);
     assert.deepEqual(decoded.accepts[1].extra, { name: 'USD Coin', version: '2' });
     assert.ok(decoded.extensions.bazaar.info.input.queryParams);
-  assert.ok(decoded.resource.url.startsWith(BASE), 'challenge resource must be fetchable');
+    assert.equal(decoded.extensions.bazaar.info.output.type, 'json');
+    assert.ok(decoded.extensions.bazaar.info.output.example);
+    const schema = decoded.extensions.bazaar.schema;
+    assert.equal(schema.$schema, 'https://json-schema.org/draft/2020-12/schema');
+    assert.equal(schema.type, 'object');
+    assert.equal(schema.properties.input.properties.type.const, 'http');
+    assert.deepEqual(schema.properties.input.properties.method.enum, ['GET']);
+    assert.equal(schema.properties.input.properties.queryParams.additionalProperties, false);
+    assert.deepEqual(schema.properties.input.required, ['type', 'method']);
+    assert.deepEqual(schema.required, ['input']);
+    assert.ok(decoded.resource.url.startsWith(BASE), 'challenge resource must be fetchable');
 
     const body = await json(res);
     assert.equal(body.x402Version, 2);
@@ -568,7 +578,9 @@ test('discovery manifest is a complete dual-chain v2 resource-server document', 
   const res = await handleRequest(request('/.well-known/x402'), {}, { fetchImpl: makeMockFetch() });
   assert.equal(res.status, 200);
   const body = await json(res);
-  assert.equal(body.version, 2);
+  // x402scan compatibility: version 1 with resources as full URL strings.
+  assert.equal(body.version, 1);
+  assert.equal(body.x402Version, 2);
   assert.equal(body.kind, 'resource-server');
   assert.equal(body.name, 'SOLQUANT-402');
   assert.equal(body.network, CONFIG.networkV2);
@@ -578,10 +590,25 @@ test('discovery manifest is a complete dual-chain v2 resource-server document', 
   assert.equal(body.feePayer, 'MockFeePayer111111111111111111111111111111');
   assert.equal(body.resources.length, 5);
   for (const resource of body.resources) {
-    assert.ok(resource.url.startsWith(BASE));
-    assert.ok(resource.price.amountAtomic);
-    assert.ok(resource.outputExample);
+    assert.equal(typeof resource, 'string');
+    assert.ok(resource.startsWith(`${BASE}/x402/`));
   }
+  assert.deepEqual(body.resources, [
+    `${BASE}/x402/perps-hedge`,
+    `${BASE}/x402/pmamm-quote`,
+    `${BASE}/x402/pq-audit`,
+    `${BASE}/x402/swap-route`,
+    `${BASE}/x402/token-safety`
+  ]);
+  assert.equal(body.endpoints.length, 5);
+  for (const endpoint of body.endpoints) {
+    assert.ok(endpoint.url.startsWith(BASE));
+    assert.ok(endpoint.price.amountAtomic);
+    assert.ok(endpoint.outputExample);
+    assert.ok(endpoint.method === 'GET');
+  }
+  assert.ok(Array.isArray(body.ownershipProofs));
+  assert.ok(body.instructions.includes('PAYMENT-SIGNATURE'));
 });
 
 test('llms.txt is plain text with all endpoints and payment instructions', async () => {
@@ -604,7 +631,20 @@ test('openapi.json is 3.1.0 with five paths plus /mcp and 402 headers', async ()
     assert.ok(spec.paths[path], path);
     assert.ok(spec.paths[path].get.responses['402'].headers['PAYMENT-REQUIRED']);
     assert.ok(spec.paths[path].get.responses['400']);
+    const op = spec.paths[path].get;
+    assert.deepEqual(op.security, [{ x402: [] }], path);
+    assert.ok(op['x-payment-info'], `${path} x-payment-info`);
+    assert.equal(op['x-payment-info'].price.mode, 'fixed');
+    assert.equal(op['x-payment-info'].price.currency, 'USD');
+    assert.match(op['x-payment-info'].price.amount, /^0\.\d{6}$/);
+    assert.deepEqual(op['x-payment-info'].protocols[0].x402.networks, [SOLANA_NETWORK, BASE_NETWORK]);
+    assert.equal(op['x-payment-info'].protocols[0].x402.version, 2);
+    assert.equal(op['x-payment-info'].protocols[0].x402.scheme, 'exact');
   }
+  assert.ok(spec.info['x-guidance'].includes('PAYMENT-SIGNATURE'));
+  assert.equal(spec.info.contact.email, 'tonicaeleana20071994@outlook.com');
+  assert.equal(spec.info.contact.url, BASE);
+  assert.equal(spec.paths['/mcp'].post.security.length, 0);
 });
 
 test('health reports 5 endpoints, both networks, payTo and live feePayer', async () => {

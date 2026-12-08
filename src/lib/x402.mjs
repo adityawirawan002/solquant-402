@@ -299,13 +299,24 @@ export function buildPaymentRequiredBody(route, url, feePayer) {
  * first for existing Solana-only clients; Base is additive.
  */
 export function buildPaymentRequiredHeader(route, url, feePayer, queryParams = {}) {
+  // Bazaar schema is generated from the route's declared query params so the
+  // advertised JSON Schema and the echoed example stay in lockstep.
+  const queryParamSchema = {};
+  for (const [name, value] of Object.entries(route.bazaar?.queryParams || {})) {
+    queryParamSchema[name] = {
+      type: 'string',
+      description: route.query?.[name] || `Example: ${value}`
+    };
+  }
   return {
     x402Version: 2,
     error: 'PAYMENT-SIGNATURE header is required',
     resource: {
       url: String(url),
       description: route.description,
-      mimeType: 'application/json'
+      mimeType: 'application/json',
+      serviceName: 'SOLQUANT-402',
+      tags: ['solana', 'quant', 'defi', 'x402']
     },
     accepts: [buildV2Accept(route, url, feePayer, 'solana'), buildV2Accept(route, url, feePayer, 'base')],
     extensions: {
@@ -317,8 +328,30 @@ export function buildPaymentRequiredHeader(route, url, feePayer, queryParams = {
             queryParams
           },
           output: {
+            type: 'json',
             example: route.outputExample || { ok: true }
           }
+        },
+        schema: {
+          $schema: 'https://json-schema.org/draft/2020-12/schema',
+          type: 'object',
+          properties: {
+            input: {
+              type: 'object',
+              properties: {
+                type: { type: 'string', const: 'http' },
+                method: { type: 'string', enum: ['GET'] },
+                queryParams: {
+                  type: 'object',
+                  properties: queryParamSchema,
+                  additionalProperties: false
+                }
+              },
+              required: ['type', 'method'],
+              additionalProperties: false
+            }
+          },
+          required: ['input']
         }
       }
     }
