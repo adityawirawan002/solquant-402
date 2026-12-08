@@ -94,9 +94,9 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 .path{display:block;color:var(--acc);font-size:11.5px;margin:10px 0 8px;word-break:break-all}
 .card p{color:var(--dim);font-size:12px;margin:0 0 10px}
 .params{margin:0 0 12px;font-size:11px;border-top:1px dashed var(--line);padding-top:9px}
-.params div{display:flex;gap:8px;margin:3px 0}
+.params div{display:flex;gap:8px;margin:3px 0;min-width:0}
 .params dt{color:var(--ink);min-width:84px;flex-shrink:0}
-.params dd{margin:0;color:var(--dim)}
+.params dd{margin:0;color:var(--dim);min-width:0;overflow-wrap:anywhere}
 .actions{margin-top:auto;display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding-top:10px;flex-wrap:wrap}
 .try{color:var(--acc);text-decoration:none;font-size:11.5px}
 .try.ghost{color:var(--dim)}
