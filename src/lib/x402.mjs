@@ -9,15 +9,22 @@
 
 export const CONFIG = Object.freeze({
   service: 'solquant-402',
-  version: '1.0.0',
+  version: '1.1.0',
   name: 'SOLQUANT-402',
   publicBaseUrl: 'https://x402.monis.dpdns.org',
+  // Solana Mainnet USDC (v2 CAIP-2 + v1 legacy identifier)
   networkV2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
   networkV1: 'solana',
   asset: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
   assetSymbol: 'USDC',
   assetDecimals: 6,
   payTo: 'AWLoj1kvKdq5BGWVa4BVhUyyp7RUpwYDBS6sfUdHa8DA',
+  // Base Mainnet USDC (v2 CAIP-2 + v1 legacy identifier)
+  baseNetworkV2: 'eip155:8453',
+  baseNetworkV1: 'base',
+  baseAsset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+  basePayTo: '0x9FEBfE0faE405d8A150E4734bf65B02565B28D3C',
+  baseAssetExtra: Object.freeze({ name: 'USD Coin', version: '2' }),
   facilitator: 'https://facilitator.payai.network',
   fallbackFeePayer: 'CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727eKww',
   feePayerTtlMs: 5 * 60 * 1000,
@@ -31,8 +38,10 @@ export const CONFIG = Object.freeze({
   jupiterWalletTxs: 'https://lite-api.jup.ag/ultra/v1/transactions',
   jupiterSwap: 'https://lite-api.jup.ag/swap/v1',
   jupiterPerps: 'https://perps-api.jup.ag/v1',
+  dexscreener: 'https://api.dexscreener.com/latest/dex/tokens',
   polymarketGamma: 'https://gamma-api.polymarket.com',
-  tokenProgram: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
+  tokenProgram: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+  token2022Program: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
 });
 
 export const CORS_HEADERS = Object.freeze({
@@ -202,7 +211,18 @@ export async function getFeePayer(fetchImpl, options = {}) {
   };
 }
 
-export function buildV2Accept(route, url, feePayer) {
+export function buildV2Accept(route, url, feePayer, chain = 'solana') {
+  if (chain === 'base') {
+    return {
+      scheme: 'exact',
+      network: CONFIG.baseNetworkV2,
+      amount: String(route.priceAtomic),
+      asset: CONFIG.baseAsset,
+      payTo: CONFIG.basePayTo,
+      maxTimeoutSeconds: CONFIG.maxTimeoutSeconds,
+      extra: { ...CONFIG.baseAssetExtra }
+    };
+  }
   return {
     scheme: 'exact',
     network: CONFIG.networkV2,
@@ -214,7 +234,21 @@ export function buildV2Accept(route, url, feePayer) {
   };
 }
 
-export function buildV1Accept(route, url, feePayer) {
+export function buildV1Accept(route, url, feePayer, chain = 'solana') {
+  if (chain === 'base') {
+    return {
+      scheme: 'exact',
+      network: CONFIG.baseNetworkV1,
+      maxAmountRequired: String(route.priceAtomic),
+      resource: String(url),
+      description: route.description,
+      mimeType: 'application/json',
+      payTo: CONFIG.basePayTo,
+      maxTimeoutSeconds: CONFIG.maxTimeoutSeconds,
+      asset: CONFIG.baseAsset,
+      extra: { ...CONFIG.baseAssetExtra }
+    };
+  }
   return {
     scheme: 'exact',
     network: CONFIG.networkV1,
@@ -229,25 +263,41 @@ export function buildV1Accept(route, url, feePayer) {
   };
 }
 
+/**
+ * Body order is explicit: v2 Base, v2 Solana, v1 Base, v1 Solana. The v2
+ * entries also carry v1-style display fields so older indexers can read them.
+ */
 export function buildPaymentRequiredBody(route, url, feePayer) {
-  const v2 = buildV2Accept(route, url, feePayer);
-  const v1 = buildV1Accept(route, url, feePayer);
+  const baseV2 = buildV2Accept(route, url, feePayer, 'base');
+  const solV2 = buildV2Accept(route, url, feePayer, 'solana');
   return {
     x402Version: 2,
     error: 'PAYMENT-SIGNATURE header is required',
     accepts: [
       {
-        ...v2,
+        ...baseV2,
         maxAmountRequired: String(route.priceAtomic),
         resource: String(url),
         description: route.description,
         mimeType: 'application/json'
       },
-      v1
+      {
+        ...solV2,
+        maxAmountRequired: String(route.priceAtomic),
+        resource: String(url),
+        description: route.description,
+        mimeType: 'application/json'
+      },
+      buildV1Accept(route, url, feePayer, 'base'),
+      buildV1Accept(route, url, feePayer, 'solana')
     ]
   };
 }
 
+/**
+ * The base64 PAYMENT-REQUIRED header advertises both v2 networks. Solana stays
+ * first for existing Solana-only clients; Base is additive.
+ */
 export function buildPaymentRequiredHeader(route, url, feePayer, queryParams = {}) {
   return {
     x402Version: 2,
@@ -257,7 +307,7 @@ export function buildPaymentRequiredHeader(route, url, feePayer, queryParams = {
       description: route.description,
       mimeType: 'application/json'
     },
-    accepts: [buildV2Accept(route, url, feePayer)],
+    accepts: [buildV2Accept(route, url, feePayer, 'solana'), buildV2Accept(route, url, feePayer, 'base')],
     extensions: {
       bazaar: {
         info: {
@@ -275,7 +325,43 @@ export function buildPaymentRequiredHeader(route, url, feePayer, queryParams = {
   };
 }
 
-export function paymentRequirementsFor(route, url, version, feePayer) {
+/** Normalize a payment payload network to the chain we must verify against. */
+export function normalizePaymentNetwork(paymentPayload) {
+  const raw = paymentPayload?.network ?? paymentPayload?.accepted?.network ?? null;
+  if (raw === null || raw === undefined) return null;
+  const value = String(raw).trim().toLowerCase();
+  if (value === 'base' || value === CONFIG.baseNetworkV2) return 'base';
+  if (value === 'solana' || value.startsWith('solana:')) return 'solana';
+  return null;
+}
+
+export function paymentRequirementsFor(route, url, version, feePayer, chain = 'solana') {
+  if (chain === 'base') {
+    if (version === 1) {
+      return {
+        scheme: 'exact',
+        network: CONFIG.baseNetworkV1,
+        maxAmountRequired: String(route.priceAtomic),
+        resource: String(url),
+        description: route.description,
+        mimeType: 'application/json',
+        payTo: CONFIG.basePayTo,
+        maxTimeoutSeconds: CONFIG.maxTimeoutSeconds,
+        asset: CONFIG.baseAsset,
+        extra: { ...CONFIG.baseAssetExtra }
+      };
+    }
+    // Strict v2 shape: no v1-only resource/description/maxAmountRequired.
+    return {
+      scheme: 'exact',
+      network: CONFIG.baseNetworkV2,
+      amount: String(route.priceAtomic),
+      asset: CONFIG.baseAsset,
+      payTo: CONFIG.basePayTo,
+      maxTimeoutSeconds: CONFIG.maxTimeoutSeconds,
+      extra: { ...CONFIG.baseAssetExtra }
+    };
+  }
   if (version === 1) {
     return {
       scheme: 'exact',
@@ -357,8 +443,11 @@ export async function handlePaidRequest(request, route, url, env, opts = {}) {
   }
 
   const version = paymentVersionFromHeader(signatureHeader ? 'PAYMENT-SIGNATURE' : 'X-PAYMENT', paymentPayload);
+  // Select the chain from the signed payload itself. Missing/unknown networks
+  // keep the historical Solana default so existing clients do not regress.
+  const chain = normalizePaymentNetwork(paymentPayload) || 'solana';
   const fee = await getFeePayer(fetchImpl);
-  const requirements = paymentRequirementsFor(route, url, version, fee.feePayer);
+  const requirements = paymentRequirementsFor(route, url, version, fee.feePayer, chain);
 
   let verify;
   try {
@@ -379,7 +468,7 @@ export async function handlePaidRequest(request, route, url, env, opts = {}) {
     const reason = verify.json?.invalidReason || verify.json?.error || `facilitator verify returned HTTP ${verify.status}`;
     return paymentErrorResponse(`Payment rejected: ${reason}`, {
       invalidReason: reason,
-      accepts: [buildV2Accept(route, url, fee.feePayer), buildV1Accept(route, url, fee.feePayer)]
+      accepts: buildPaymentRequiredBody(route, url, fee.feePayer).accepts
     });
   }
 
@@ -436,15 +525,18 @@ export async function handlePaidRequest(request, route, url, env, opts = {}) {
     });
   }
 
+  const receiptNetwork = chain === 'base'
+    ? (version === 1 ? CONFIG.baseNetworkV1 : CONFIG.baseNetworkV2)
+    : (version === 1 ? CONFIG.networkV1 : CONFIG.networkV2);
   const receipt = {
     success: true,
     x402Version: version,
-    network: version === 1 ? CONFIG.networkV1 : CONFIG.networkV2,
+    network: receiptNetwork,
     transaction: settle.json.transaction || null,
     payer: settle.json.payer || paymentPayload?.payload?.payer || null,
     amount: String(route.priceAtomic),
-    asset: CONFIG.asset,
-    payTo: CONFIG.payTo,
+    asset: chain === 'base' ? CONFIG.baseAsset : CONFIG.asset,
+    payTo: chain === 'base' ? CONFIG.basePayTo : CONFIG.payTo,
     settledAt: new Date().toISOString()
   };
   const receiptHeader = base64Json(receipt);
@@ -456,6 +548,7 @@ export async function handlePaidRequest(request, route, url, env, opts = {}) {
         settled: true,
         x402Version: version,
         network: receipt.network,
+        chain,
         transaction: receipt.transaction,
         payer: receipt.payer,
         amountAtomic: String(route.priceAtomic),

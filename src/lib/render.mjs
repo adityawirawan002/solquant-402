@@ -18,7 +18,8 @@ const PREVIEW_BY_ROUTE = Object.freeze({
   'perps-hedge': '/preview/perps-hedge',
   'pmamm-quote': '/preview/pmamm',
   'pq-audit': '/preview/pq-audit',
-  'swap-route': '/preview/swap-route'
+  'swap-route': '/preview/swap-route',
+  'token-safety': '/preview/token-safety'
 });
 
 export function renderLanding({ feePayer, feePayerSource, baseUrl = CONFIG.publicBaseUrl }) {
@@ -44,7 +45,7 @@ export function renderLanding({ feePayer, feePayerSource, baseUrl = CONFIG.publi
     '@context': 'https://schema.org',
     '@type': 'WebAPI',
     name: 'SOLQUANT-402',
-    description: 'x402 Solana USDC pay-per-call quantitative intelligence API',
+    description: 'Dual-chain x402 USDC (Base + Solana) pay-per-call quantitative intelligence API',
     provider: { '@type': 'Organization', name: 'SOLQUANT-402' },
     documentation: `${baseUrl}/llms.txt`
   });
@@ -54,8 +55,8 @@ export function renderLanding({ feePayer, feePayerSource, baseUrl = CONFIG.publi
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SOLQUANT-402 — x402 Solana USDC Quant Intelligence</title>
-<meta name="description" content="Pay-per-call quantitative intelligence for Solana. Jupiter Perps hedge sizing, exact Paradigm pm-AMM quotes, PQ account audits, live swap routing. USDC via x402 v2 + v1.">
+<title>SOLQUANT-402 — Dual-Chain x402 Quant Intelligence</title>
+<meta name="description" content="Pay-per-call quantitative intelligence for Solana. Jupiter Perps hedge sizing, exact Paradigm pm-AMM quotes, PQ account audits, live swap routing, SPL token safety. USDC on Base Mainnet + Solana Mainnet via x402 v2 + v1, plus an MCP JSON-RPC endpoint.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%23070b0a'/%3E%3Ctext x='50' y='68' font-size='54' font-family='monospace' fill='%2334e6a0' text-anchor='middle'%3E%E2%9F%A9%3C/text%3E%3C/svg%3E">
 <style>
 :root{--bg:#070b0a;--panel:#0c1210;--line:#1b2a24;--ink:#d7e4de;--dim:#7c958a;--acc:#34e6a0;--amber:#f5c56b;--mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}
@@ -118,6 +119,7 @@ footer a{color:var(--dim)}
     </div>
     <nav>
       <a href="#endpoints">endpoints</a>
+      <a href="/mcp">mcp</a>
       <a href="/.well-known/x402">manifest</a>
       <a href="/openapi.json">openapi</a>
       <a href="/llms.txt">llms.txt</a>
@@ -126,13 +128,16 @@ footer a{color:var(--dim)}
   </header>
 
   <section class="hero">
-    <span class="tag"><span class="dot"></span>x402 v2 + v1 · USDC on Solana</span>
+    <span class="tag"><span class="dot"></span>x402 v2 + v1 · USDC on Base + Solana</span>
     <h1>Quant intelligence,<br><em>metered per call.</em></h1>
-    <p class="lede">Four production endpoints for perps hedging, pm-AMM microstructure, post-quantum account exposure, and swap routing. No API keys, no accounts, no subscriptions — a signed USDC payment header and a 200 response.</p>
+    <p class="lede">Five production endpoints for perps hedging, pm-AMM microstructure, post-quantum account exposure, swap routing, and SPL token safety. Pay in USDC on Base Mainnet or Solana Mainnet. No API keys, no accounts, no subscriptions — a signed payment header and a 200 response. Agents can discover every tool over MCP at <code>POST /mcp</code>.</p>
     <div class="meta">
-      <div><span>payTo</span><code>${esc(CONFIG.payTo)}</code></div>
-      <div><span>asset</span><code>USDC · ${esc(CONFIG.asset)}</code></div>
-      <div><span>network</span><code>${esc(CONFIG.networkV2)}</code></div>
+      <div><span>Base · payTo</span><code>${esc(CONFIG.basePayTo)}</code></div>
+      <div><span>Solana · payTo</span><code>${esc(CONFIG.payTo)}</code></div>
+      <div><span>Base · network</span><code>${esc(CONFIG.baseNetworkV2)} · ${esc(CONFIG.baseNetworkV1)}</code></div>
+      <div><span>Solana · network</span><code>${esc(CONFIG.networkV2)} · ${esc(CONFIG.networkV1)}</code></div>
+      <div><span>Base USDC</span><code>${esc(CONFIG.baseAsset)}</code></div>
+      <div><span>Solana USDC</span><code>${esc(CONFIG.asset)}</code></div>
       <div><span>feePayer (live)</span><code>${esc(feePayer)}</code> <small style="color:var(--dim)">${esc(feePayerSource)}</small></div>
       <div><span>facilitator</span><code>${esc(CONFIG.facilitator)}</code></div>
       <div><span>base url</span><code>${esc(baseUrl)}</code></div>
@@ -148,14 +153,21 @@ footer a{color:var(--dim)}
     <pre><span class="c"># inspect exact schemas before paying</span>
 curl -s ${esc(baseUrl)}/preview/pmamm | jq .targetTrade
 curl -s ${esc(baseUrl)}/preview/pq-audit | jq .quantumRiskTier
-curl -s ${esc(baseUrl)}/preview/perps-hedge | jq .hedge</pre>
-    <pre><span class="c"># unpaid request returns the challenge</span>
-curl -si ${esc(baseUrl)}/x402/perps-hedge \\
+curl -s ${esc(baseUrl)}/preview/perps-hedge | jq .hedge
+curl -s ${esc(baseUrl)}/preview/swap-route | jq .routeHops
+curl -s ${esc(baseUrl)}/preview/token-safety | jq '{riskScore,verdict,flags}'</pre>
+    <pre><span class="c"># unpaid request returns the dual-chain challenge</span>
+curl -si ${esc(baseUrl)}/x402/token-safety \\
   | grep -i '^payment-required'
 
-<span class="c"># decode the v2 challenge</span>
-curl -s ${esc(baseUrl)}/x402/perps-hedge \\
-  | jq -r '.accepts[0] | {network, amount, payTo}'</pre>
+<span class="c"># decode both v2 networks</span>
+curl -s ${esc(baseUrl)}/x402/token-safety \\
+  | jq -r '.accepts[] | {network, amount, payTo}'
+
+<span class="c"># MCP discovery</span>
+curl -s -X POST ${esc(baseUrl)}/mcp \\
+  -H 'content-type: application/json' \\
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | jq '.result.tools[].name'</pre>
   </div>
 
   <h2>Pay with @x402/fetch</h2>
@@ -167,12 +179,16 @@ const signer = await createSigner('solana', process.env.SVM_PRIVATE_KEY);
 const paidFetch = wrapFetchWithPayment(fetch, signer);
 
 const res = await paidFetch(
-  '${esc(baseUrl)}/x402/pmamm-quote?p=0.35&amp;L=100000'
+  '${esc(baseUrl)}/x402/token-safety?mint=JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN'
 );
 console.log(await res.json());</pre>
     <pre><span class="c"># raw protocol, any HTTP client</span>
 GET /x402/pq-audit?address=${esc(CONFIG.payTo)}
 PAYMENT-SIGNATURE: &lt;base64 x402 payload&gt;
+
+<span class="c"># payload network selects the chain</span>
+network: "eip155:8453"   <span class="c"># Base USDC</span>
+network: "${esc(CONFIG.networkV2)}"  <span class="c"># Solana USDC</span>
 
 <span class="c"># 200 response headers</span>
 PAYMENT-RESPONSE: &lt;base64 settlement receipt&gt;

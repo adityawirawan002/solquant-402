@@ -14,12 +14,16 @@ import {
 } from '../src/lib/x402.mjs';
 import { computePmammQuote, capitalPhi, phiInv, pmAmmState } from '../src/lib/pmamm.mjs';
 import { isValidBase58Address, pqOverheadTable, resetAuditCache, resetRpcBlockMemo } from '../src/lib/solana-intel.mjs';
+import { isValidMintAddress, scoreTokenSafety } from '../src/lib/token-safety.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const BASE = 'https://x402.monis.dpdns.org';
 
-const PAID_ROUTES = ['/x402/perps-hedge', '/x402/pmamm-quote', '/x402/pq-audit', '/x402/swap-route'];
+const PAID_ROUTES = ['/x402/perps-hedge', '/x402/pmamm-quote', '/x402/pq-audit', '/x402/swap-route', '/x402/token-safety'];
+const JUP_MINT = 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN';
+const BASE_NETWORK = 'eip155:8453';
+const SOLANA_NETWORK = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 
 function makeMockFetch(overrides = {}) {
   const calls = [];
@@ -86,12 +90,18 @@ function makeMockFetch(overrides = {}) {
       );
     }
     if (url.includes('lite-api.jup.ag') && url.includes('/quote')) {
+      const parsed = new URL(url);
+      const inputMint = parsed.searchParams.get('inputMint');
+      const outputMint = parsed.searchParams.get('outputMint');
+      const outAmount = outputMint === CONFIG.asset
+        ? '99500000'
+        : (inputMint === CONFIG.asset && outputMint === JUP_MINT ? '117647058823' : '6666666666');
       return new Response(
         JSON.stringify({
-          inputMint: CONFIG.asset,
+          inputMint,
           inAmount: '1000000000',
-          outputMint: 'So11111111111111111111111111111111111111112',
-          outAmount: '6666666666',
+          outputMint,
+          outAmount,
           otherAmountThreshold: '6600000000',
           slippageBps: 50,
           priceImpactPct: '0.0012',
@@ -124,6 +134,30 @@ function makeMockFetch(overrides = {}) {
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
     }
+    if (url.includes('api.dexscreener.com')) {
+      return new Response(
+        JSON.stringify({
+          schemaVersion: '1.0.0',
+          pairs: [
+            {
+              chainId: 'solana',
+              dexId: 'raydium',
+              pairAddress: 'MockPair1111111111111111111111111111111111',
+              baseToken: { address: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', symbol: 'JUP' },
+              quoteToken: { address: CONFIG.asset, symbol: 'USDC' },
+              priceUsd: '0.85',
+              liquidity: { usd: 1200000 },
+              volume: { h24: 340000 },
+              fdv: 90000000,
+              marketCap: 80000000,
+              pairCreatedAt: 1700000000000,
+              txns: { h24: { buys: 1040, sells: 1000 } }
+            }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
     if (
       url.includes('solana-rpc') ||
       url.includes('solana.publicnode.com') ||
@@ -132,6 +166,38 @@ function makeMockFetch(overrides = {}) {
       url.includes('mainnet-beta')
     ) {
       const body = init.body ? JSON.parse(init.body) : {};
+      const encoding = body?.params?.[1]?.encoding;
+      if (body.method === 'getAccountInfo' && encoding === 'jsonParsed') {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            result: {
+              context: { slot: 1 },
+              value: {
+                lamports: 1461600,
+                owner: CONFIG.tokenProgram,
+                executable: false,
+                data: {
+                  program: 'spl-token',
+                  space: 82,
+                  parsed: {
+                    type: 'mint',
+                    info: {
+                      mintAuthority: null,
+                      freezeAuthority: null,
+                      supply: '1000000000000000',
+                      decimals: 6,
+                      isInitialized: true
+                    }
+                  }
+                }
+              }
+            }
+          }),
+          { status: 200 }
+        );
+      }
       const resultMap = {
         getAccountInfo: { context: { slot: 1 }, value: { lamports: 15000000, owner: '11111111111111111111111111111111', executable: false, data: ['', 'base64'] } },
         getSignaturesForAddress: [{ signature: 'Sig1', blockTime: 1700000000, err: null }],
@@ -160,7 +226,7 @@ beforeEach(() => {
   resetAuditCache();
 });
 
-test('all four paid routes return 402 with v2 base64 PAYMENT-REQUIRED and v1 accepts', async () => {
+test('all five paid routes return 402 with dual-chain v2 PAYMENT-REQUIRED and v1 accepts', async () => {
   const fetchImpl = makeMockFetch();
   for (const path of PAID_ROUTES) {
     const res = await handleRequest(request(path), {}, { fetchImpl });
@@ -169,21 +235,28 @@ test('all four paid routes return 402 with v2 base64 PAYMENT-REQUIRED and v1 acc
     assert.ok(header && header.length > 50, `${path} header`);
     const decoded = JSON.parse(base64DecodeUtf8(header));
     assert.equal(decoded.x402Version, 2);
+    assert.equal(decoded.accepts.length, 2);
     assert.equal(decoded.accepts[0].network, CONFIG.networkV2);
     assert.equal(decoded.accepts[0].scheme, 'exact');
     assert.equal(decoded.accepts[0].asset, CONFIG.asset);
     assert.equal(decoded.accepts[0].payTo, CONFIG.payTo);
     assert.equal(decoded.accepts[0].extra.feePayer, 'MockFeePayer111111111111111111111111111111');
+    assert.equal(decoded.accepts[1].network, BASE_NETWORK);
+    assert.equal(decoded.accepts[1].asset, CONFIG.baseAsset);
+    assert.equal(decoded.accepts[1].payTo, CONFIG.basePayTo);
+    assert.deepEqual(decoded.accepts[1].extra, { name: 'USD Coin', version: '2' });
     assert.ok(decoded.extensions.bazaar.info.input.queryParams);
   assert.ok(decoded.resource.url.startsWith(BASE), 'challenge resource must be fetchable');
 
     const body = await json(res);
     assert.equal(body.x402Version, 2);
-    assert.equal(body.accepts.length, 2);
-    assert.equal(body.accepts[0].network, CONFIG.networkV2);
+    assert.equal(body.accepts.length, 4);
+    assert.equal(body.accepts[0].network, BASE_NETWORK);
+    assert.equal(body.accepts[1].network, CONFIG.networkV2);
+    assert.equal(body.accepts[2].network, 'base');
+    assert.equal(body.accepts[3].network, 'solana');
     assert.equal(body.accepts[0].maxAmountRequired, body.accepts[0].amount);
-    assert.equal(body.accepts[1].network, 'solana');
-    assert.equal(body.accepts[1].maxAmountRequired, body.accepts[0].amount);
+    assert.equal(body.accepts[3].maxAmountRequired, body.accepts[0].amount);
   }
 });
 
@@ -207,7 +280,8 @@ test('exact prices per endpoint', async () => {
     '/x402/perps-hedge': '10000',
     '/x402/pmamm-quote': '5000',
     '/x402/pq-audit': '10000',
-    '/x402/swap-route': '5000'
+    '/x402/swap-route': '5000',
+    '/x402/token-safety': '4000'
   });
 });
 
@@ -490,7 +564,7 @@ test('OPTIONS preflight returns 204 with CORS', async () => {
   assert.equal(res.headers.get('Access-Control-Allow-Headers'), 'Content-Type, PAYMENT-SIGNATURE, X-PAYMENT, Authorization');
 });
 
-test('discovery manifest is a complete v2 resource-server document', async () => {
+test('discovery manifest is a complete dual-chain v2 resource-server document', async () => {
   const res = await handleRequest(request('/.well-known/x402'), {}, { fetchImpl: makeMockFetch() });
   assert.equal(res.status, 200);
   const body = await json(res);
@@ -502,7 +576,7 @@ test('discovery manifest is a complete v2 resource-server document', async () =>
   assert.equal(body.payTo, CONFIG.payTo);
   assert.equal(body.facilitator, CONFIG.facilitator);
   assert.equal(body.feePayer, 'MockFeePayer111111111111111111111111111111');
-  assert.equal(body.resources.length, 4);
+  assert.equal(body.resources.length, 5);
   for (const resource of body.resources) {
     assert.ok(resource.url.startsWith(BASE));
     assert.ok(resource.price.amountAtomic);
@@ -520,7 +594,7 @@ test('llms.txt is plain text with all endpoints and payment instructions', async
   for (const path of PAID_ROUTES) assert.ok(text.includes(path), path);
 });
 
-test('openapi.json is 3.1.0 with four paths and 402 headers', async () => {
+test('openapi.json is 3.1.0 with five paths plus /mcp and 402 headers', async () => {
   const res = await handleRequest(request('/openapi.json'), {}, { fetchImpl: makeMockFetch() });
   assert.equal(res.status, 200);
   const spec = await json(res);
@@ -533,21 +607,21 @@ test('openapi.json is 3.1.0 with four paths and 402 headers', async () => {
   }
 });
 
-test('health reports 4 endpoints, network, payTo and live feePayer', async () => {
+test('health reports 5 endpoints, both networks, payTo and live feePayer', async () => {
   const res = await handleRequest(request('/api/health'), {}, { fetchImpl: makeMockFetch() });
   assert.equal(res.status, 200);
   const body = await json(res);
   assert.equal(body.ok, true);
   assert.equal(body.service, 'solquant-402');
-  assert.equal(body.version, '1.0.0');
+  assert.equal(body.version, '1.1.0');
   assert.equal(body.network, CONFIG.networkV2);
   assert.equal(body.payTo, CONFIG.payTo);
   assert.equal(body.facilitator, CONFIG.facilitator);
   assert.equal(body.feePayer, 'MockFeePayer111111111111111111111111111111');
-  assert.equal(body.endpoints, 4);
+  assert.equal(body.endpoints, 5);
 });
 
-test('landing page is HTML with all endpoints, prices, payTo and feePayer', async () => {
+test('landing page is HTML with all endpoints, both chains, prices, payTo and feePayer', async () => {
   const res = await handleRequest(request('/'), {}, { fetchImpl: makeMockFetch() });
   assert.equal(res.status, 200);
   assert.match(res.headers.get('Content-Type'), /text\/html/);
@@ -640,4 +714,304 @@ test('feePayer is cached for 5 minutes across requests', async () => {
   await handleRequest(request('/api/health'), {}, { fetchImpl });
   const supportedCalls = fetchImpl.calls.filter((c) => c.url.endsWith('/supported'));
   assert.equal(supportedCalls.length, 1);
+});
+
+function postRequest(path, body) {
+  return new Request(`${BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: typeof body === 'string' ? body : JSON.stringify(body)
+  });
+}
+
+test('Base v2 payment payload verifies and settles against eip155:8453 requirements', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({
+    x402Version: 2,
+    scheme: 'exact',
+    network: BASE_NETWORK,
+    payload: { signature: '0xabc' }
+  });
+  const res = await handleRequest(request('/x402/token-safety', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.payment.settled, true);
+  assert.equal(body.payment.chain, 'base');
+  assert.equal(body.payment.network, BASE_NETWORK);
+  assert.equal(body.payment.amountAtomic, '4000');
+  const verifyCall = fetchImpl.calls.find((c) => c.url.endsWith('/verify'));
+  assert.equal(verifyCall.body.paymentRequirements.network, BASE_NETWORK);
+  assert.equal(verifyCall.body.paymentRequirements.asset, CONFIG.baseAsset);
+  assert.equal(verifyCall.body.paymentRequirements.payTo, CONFIG.basePayTo);
+  assert.deepEqual(verifyCall.body.paymentRequirements.extra, { name: 'USD Coin', version: '2' });
+  const settleCall = fetchImpl.calls.find((c) => c.url.endsWith('/settle'));
+  assert.equal(settleCall.body.paymentRequirements.network, BASE_NETWORK);
+  const receipt = JSON.parse(base64DecodeUtf8(res.headers.get('PAYMENT-RESPONSE')));
+  assert.equal(receipt.network, BASE_NETWORK);
+  assert.equal(receipt.asset, CONFIG.baseAsset);
+  assert.equal(receipt.payTo, CONFIG.basePayTo);
+});
+
+test('Base selection also works from paymentPayload.accepted.network and legacy v1 base', async () => {
+  const fetchImpl = makeMockFetch();
+  const nested = base64Json({ x402Version: 2, accepted: { network: BASE_NETWORK }, payload: {} });
+  const res = await handleRequest(request('/x402/pmamm-quote', { 'PAYMENT-SIGNATURE': nested }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const verifyCall = fetchImpl.calls.find((c) => c.url.endsWith('/verify'));
+  assert.equal(verifyCall.body.paymentRequirements.network, BASE_NETWORK);
+
+  resetFeePayerCache();
+  const fetchImpl2 = makeMockFetch();
+  const legacy = base64Json({ x402Version: 1, network: 'base', payload: {} });
+  const res2 = await handleRequest(request('/x402/pmamm-quote', { 'X-PAYMENT': legacy }), {}, { fetchImpl: fetchImpl2 });
+  assert.equal(res2.status, 200);
+  const body2 = await json(res2);
+  assert.equal(body2.payment.chain, 'base');
+  assert.equal(body2.payment.network, 'base');
+  const verify2 = fetchImpl2.calls.find((c) => c.url.endsWith('/verify'));
+  assert.equal(verify2.body.paymentRequirements.network, 'base');
+  assert.equal(verify2.body.paymentRequirements.maxAmountRequired, '5000');
+  assert.equal(verify2.body.paymentRequirements.payTo, CONFIG.basePayTo);
+});
+
+test('Solana payload network still selects Solana requirements and receipt', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({ x402Version: 2, network: SOLANA_NETWORK, payload: {} });
+  const res = await handleRequest(request('/x402/perps-hedge', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.payment.chain, 'solana');
+  assert.equal(body.payment.network, SOLANA_NETWORK);
+  const verifyCall = fetchImpl.calls.find((c) => c.url.endsWith('/verify'));
+  assert.equal(verifyCall.body.paymentRequirements.network, SOLANA_NETWORK);
+  assert.equal(verifyCall.body.paymentRequirements.payTo, CONFIG.payTo);
+});
+
+test('preview/token-safety is free and scores the default JUP mint', async () => {
+  const fetchImpl = makeMockFetch();
+  const res = await handleRequest(request('/preview/token-safety'), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.preview, true);
+  assert.equal(body.mint, JUP_MINT);
+  assert.equal(body.token.exists, true);
+  assert.equal(body.token.mintAuthority, null);
+  assert.equal(body.token.freezeAuthority, null);
+  assert.equal(body.token.decimals, 6);
+  assert.equal(body.token.isInitialized, true);
+  assert.equal(body.market.dexId, 'raydium');
+  assert.equal(body.roundTrip.sellable, true);
+  assert.ok(body.roundTrip.roundTripLossBps > 0);
+  assert.equal(body.riskScore, 0);
+  assert.equal(body.verdict, 'SAFE');
+  assert.deepEqual(body.flags, []);
+  assert.ok(!fetchImpl.calls.some((c) => c.url.endsWith('/verify')));
+});
+
+test('invalid token-safety mint returns 400 before any fetch or charge', async () => {
+  const fetchImpl = makeMockFetch();
+  const bad = await handleRequest(request('/x402/token-safety?mint=not-a-mint', { 'PAYMENT-SIGNATURE': base64Json({ x402Version: 2, payload: {} }) }), {}, { fetchImpl });
+  assert.equal(bad.status, 400);
+  const body = await json(bad);
+  assert.match(body.error, /base58/);
+  assert.equal(body.field, 'mint');
+  assert.equal(fetchImpl.calls.length, 0);
+
+  const preview = await handleRequest(request('/preview/token-safety?mint=0OIl'), {}, { fetchImpl });
+  assert.equal(preview.status, 400);
+});
+
+test('mint validator accepts real mints and rejects malformed values', () => {
+  assert.equal(isValidMintAddress(JUP_MINT), true);
+  assert.equal(isValidMintAddress(CONFIG.asset), true);
+  assert.equal(isValidMintAddress('abc'), false);
+  assert.equal(isValidMintAddress('0OIl'.repeat(10)), false);
+  assert.equal(isValidMintAddress(''), false);
+});
+
+test('honeypot (no sell route) yields UNSELLABLE_HONEYPOT and HIGH_RISK', async () => {
+  const fetchImpl = makeMockFetch({
+    'lite-api.jup.ag': ({ url }) => {
+      const parsed = new URL(url);
+      if (parsed.searchParams.get('outputMint') === CONFIG.asset) {
+        return { status: 404, body: { error: 'no route' } };
+      }
+      return {
+        status: 200,
+        body: { inputMint: CONFIG.asset, outputMint: parsed.searchParams.get('outputMint'), outAmount: '117647058823', routePlan: [{ swapInfo: { label: 'Raydium' }, percent: 100 }] }
+      };
+    }
+  });
+  const res = await handleRequest(request('/preview/token-safety'), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.roundTrip.sellable, false);
+  assert.ok(body.flags.includes('UNSELLABLE_HONEYPOT'));
+  assert.ok(body.riskScore > 60);
+  assert.equal(body.verdict, 'HIGH_RISK');
+});
+
+test('active mint/freeze authorities raise flags and the deterministic score', () => {
+  const account = {
+    exists: true,
+    owner: CONFIG.tokenProgram,
+    info: {
+      mintAuthority: CONFIG.payTo,
+      freezeAuthority: CONFIG.payTo,
+      supply: '1000',
+      decimals: 6,
+      isInitialized: true
+    }
+  };
+  const dex = { liquidityUsd: 5_000, volume24hUsd: 10, fdvUsd: 1000, ageHours: 2, dexId: 'raydium', buySellRatio24h: 0.4 };
+  const roundTrip = { available: true, sellable: true, roundTripLossBps: 650, routeHops: 3 };
+  const scored = scoreTokenSafety({ mint: JUP_MINT, account, dex, roundTrip });
+  assert.equal(scored.riskScore, 100);
+  assert.equal(scored.verdict, 'HIGH_RISK');
+  for (const flag of [
+    'MINT_AUTHORITY_ACTIVE',
+    'FREEZE_AUTHORITY_ACTIVE',
+    'LOW_LIQUIDITY',
+    'NEW_PAIR_UNDER_24H',
+    'HIGH_ROUNDTRIP_SLIPPAGE',
+    'SELL_PRESSURE_24H'
+  ]) {
+    assert.ok(scored.flags.includes(flag), flag);
+  }
+  const clean = scoreTokenSafety({
+    mint: JUP_MINT,
+    account: { exists: true, info: { mintAuthority: null, freezeAuthority: null, isInitialized: true } },
+    dex: { liquidityUsd: 2_000_000, ageHours: 500, buySellRatio24h: 1.1 },
+    roundTrip: { available: true, sellable: true, roundTripLossBps: 40 }
+  });
+  assert.equal(clean.riskScore, 0);
+  assert.equal(clean.verdict, 'SAFE');
+  assert.deepEqual(clean.flags, []);
+});
+
+test('token-safety paid path returns the scored payload and settles 4000 atomic', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({ x402Version: 2, network: SOLANA_NETWORK, payload: {} });
+  const res = await handleRequest(request(`/x402/token-safety?mint=${JUP_MINT}`, { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.payment.amountAtomic, '4000');
+  assert.equal(body.payment.amountUsd, '$0.004');
+  assert.equal(body.verdict, 'SAFE');
+  assert.ok(Array.isArray(body.flags));
+});
+
+test('POST /mcp initialize returns MCP 2025-03-26 server info', async () => {
+  const res = await handleRequest(postRequest('/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } } }), {}, { fetchImpl: makeMockFetch() });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.jsonrpc, '2.0');
+  assert.equal(body.id, 1);
+  assert.equal(body.result.protocolVersion, '2025-03-26');
+  assert.equal(body.result.serverInfo.name, 'solquant-402');
+  assert.ok(body.result.capabilities.tools);
+});
+
+test('POST /mcp tools/list advertises all five tools with x402 URLs, dual-chain prices and schemas', async () => {
+  const res = await handleRequest(postRequest('/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/list' }), {}, { fetchImpl: makeMockFetch() });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  const tools = body.result.tools;
+  assert.equal(tools.length, 5);
+  assert.deepEqual(tools.map((t) => t.name), ['perps_hedge', 'pmamm_quote', 'pq_audit', 'swap_route', 'token_safety']);
+  const safety = tools.find((t) => t.name === 'token_safety');
+  assert.equal(safety._meta['solquant/x402Url'], `${BASE}/x402/token-safety`);
+  assert.equal(safety._meta['solquant/previewUrl'], `${BASE}/preview/token-safety`);
+  assert.equal(safety._meta['solquant/priceAtomic'], '4000');
+  assert.equal(safety._meta['solquant/accepts'].base.network, BASE_NETWORK);
+  assert.equal(safety._meta['solquant/accepts'].base.asset, CONFIG.baseAsset);
+  assert.equal(safety._meta['solquant/accepts'].base.payTo, CONFIG.basePayTo);
+  assert.equal(safety._meta['solquant/accepts'].solana.network, SOLANA_NETWORK);
+  assert.equal(safety._meta['solquant/accepts'].solana.payTo, CONFIG.payTo);
+  assert.equal(safety.inputSchema.properties.mint.type, 'string');
+  for (const tool of tools) {
+    assert.equal(tool.inputSchema.type, 'object');
+    assert.ok(tool._meta['solquant/priceUsd']);
+  }
+});
+
+test('POST /mcp tools/call explains the paid and preview URLs; ping and errors are spec-shaped', async () => {
+  const call = await handleRequest(postRequest('/mcp', { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'pq_audit', arguments: { address: CONFIG.payTo } } }), {}, { fetchImpl: makeMockFetch() });
+  assert.equal(call.status, 200);
+  const callBody = await json(call);
+  assert.equal(callBody.result.isError, false);
+  const text = JSON.parse(callBody.result.content[0].text);
+  assert.equal(text.paid.url, `${BASE}/x402/pq-audit`);
+  assert.equal(text.freePreview.url, `${BASE}/preview/pq-audit`);
+  assert.match(text.paid.howTo, /PAYMENT-SIGNATURE/);
+
+  const ping = await handleRequest(postRequest('/mcp', { jsonrpc: '2.0', id: 4, method: 'ping' }), {}, { fetchImpl: makeMockFetch() });
+  assert.deepEqual(await json(ping), { jsonrpc: '2.0', id: 4, result: {} });
+
+  const missing = await handleRequest(postRequest('/mcp', { jsonrpc: '2.0', id: 5, method: 'nope' }), {}, { fetchImpl: makeMockFetch() });
+  assert.equal((await json(missing)).error.code, -32601);
+
+  const badTool = await handleRequest(postRequest('/mcp', { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'nope' } }), {}, { fetchImpl: makeMockFetch() });
+  assert.equal((await json(badTool)).error.code, -32602);
+
+  const parseError = await handleRequest(postRequest('/mcp', '{not json'), {}, { fetchImpl: makeMockFetch() });
+  assert.equal(parseError.status, 400);
+  assert.equal((await json(parseError)).error.code, -32700);
+
+  const method = await handleRequest(request('/mcp', {}, 'DELETE'), {}, { fetchImpl: makeMockFetch() });
+  assert.equal(method.status, 405);
+});
+
+test('discovery manifest lists Base USDC alongside Solana USDC in alsoAccepts', async () => {
+  const res = await handleRequest(request('/.well-known/x402'), {}, { fetchImpl: makeMockFetch() });
+  const body = await json(res);
+  assert.equal(body.endpointCount, 5);
+  assert.ok(body.networks.includes(BASE_NETWORK));
+  assert.ok(body.networks.includes(SOLANA_NETWORK));
+  assert.equal(body.payToByChain.base, CONFIG.basePayTo);
+  assert.equal(body.payToByChain.solana, CONFIG.payTo);
+  const base = body.alsoAccepts.find((a) => a.network === BASE_NETWORK);
+  const sol = body.alsoAccepts.find((a) => a.network === SOLANA_NETWORK);
+  assert.equal(base.asset, CONFIG.baseAsset);
+  assert.equal(base.payTo, CONFIG.basePayTo);
+  assert.deepEqual(base.extra, { name: 'USD Coin', version: '2' });
+  assert.equal(sol.asset, CONFIG.asset);
+  assert.equal(sol.payTo, CONFIG.payTo);
+  assert.equal(body.mcp.url, `${BASE}/mcp`);
+  assert.equal(body.previews.length, 5);
+});
+
+test('openapi + landing + health surface token-safety, /mcp and both chains', async () => {
+  const fetchImpl = makeMockFetch();
+  const spec = await json(await handleRequest(request('/openapi.json'), {}, { fetchImpl }));
+  assert.ok(spec.paths['/x402/token-safety']);
+  assert.ok(spec.paths['/mcp'].post);
+  assert.equal(spec.info.version, '1.1.0');
+  assert.ok(spec['x-x402'].networks.includes(BASE_NETWORK));
+  assert.equal(spec['x-x402'].alsoAccepts[0].payTo, CONFIG.basePayTo);
+
+  const html = await (await handleRequest(request('/'), {}, { fetchImpl })).text();
+  assert.ok(html.includes('/x402/token-safety'));
+  assert.ok(html.includes('/preview/token-safety'));
+  assert.ok(html.includes('/mcp'));
+  assert.ok(html.includes(CONFIG.basePayTo));
+  assert.ok(html.includes(CONFIG.payTo));
+  assert.ok(html.includes(CONFIG.baseNetworkV2));
+  assert.ok(html.includes(CONFIG.baseAsset));
+
+  const health = await json(await handleRequest(request('/api/health'), {}, { fetchImpl }));
+  assert.equal(health.endpoints, 5);
+  assert.equal(health.base.payTo, CONFIG.basePayTo);
+  assert.equal(health.base.network, BASE_NETWORK);
+  assert.equal(health.solana.payTo, CONFIG.payTo);
+});
+
+test('bundled worker contains token-safety + MCP and still has no node builtins', async () => {
+  const code = await readFile(resolve(root, 'dist/worker.mjs'), 'utf8');
+  assert.ok(code.includes('/x402/token-safety'));
+  assert.ok(code.includes('token_safety'));
+  assert.ok(code.includes('tools/list'));
+  assert.ok(code.includes(CONFIG.basePayTo));
+  assert.ok(!/from\s+['"]node:/.test(code));
+  assert.ok(!/\brequire\s*\(/.test(code));
 });

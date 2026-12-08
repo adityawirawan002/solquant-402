@@ -1,12 +1,52 @@
 /**
  * Machine-readable discovery surfaces: .well-known/x402, llms.txt, OpenAPI.
+ * Every surface advertises BOTH settlement chains (Base Mainnet USDC
+ * eip155:8453 and Solana Mainnet USDC) and all five paid endpoints plus the
+ * MCP discovery endpoint.
  */
 
 import { CONFIG } from './x402.mjs';
 import { ROUTE_LIST } from './routes.mjs';
 
+const DISCOVERY_PREVIEW_BY_ROUTE = Object.freeze({
+  'perps-hedge': '/preview/perps-hedge',
+  'pmamm-quote': '/preview/pmamm',
+  'pq-audit': '/preview/pq-audit',
+  'swap-route': '/preview/swap-route',
+  'token-safety': '/preview/token-safety'
+});
+
 function fullUrl(path, base = CONFIG.publicBaseUrl) {
   return `${base}${path}`;
+}
+
+export function buildNetworks(feePayer = CONFIG.fallbackFeePayer) {
+  return [
+    {
+      chain: 'solana',
+      name: 'Solana Mainnet',
+      network: CONFIG.networkV2,
+      networkV1: CONFIG.networkV1,
+      asset: CONFIG.asset,
+      assetSymbol: 'USDC',
+      assetDecimals: CONFIG.assetDecimals,
+      payTo: CONFIG.payTo,
+      feePayer,
+      scheme: 'exact'
+    },
+    {
+      chain: 'base',
+      name: 'Base Mainnet',
+      network: CONFIG.baseNetworkV2,
+      networkV1: CONFIG.baseNetworkV1,
+      asset: CONFIG.baseAsset,
+      assetSymbol: 'USDC',
+      assetDecimals: CONFIG.assetDecimals,
+      payTo: CONFIG.basePayTo,
+      extra: { ...CONFIG.baseAssetExtra },
+      scheme: 'exact'
+    }
+  ];
 }
 
 export function buildDiscoveryManifest(baseUrl = CONFIG.publicBaseUrl, feePayer = CONFIG.fallbackFeePayer) {
@@ -16,17 +56,46 @@ export function buildDiscoveryManifest(baseUrl = CONFIG.publicBaseUrl, feePayer 
     kind: 'resource-server',
     name: 'SOLQUANT-402',
     description:
-      'Pay-per-call quantitative intelligence for Solana: Jupiter Perps hedge sizing, exact Paradigm pm-AMM quotes, post-quantum account audits, and live swap routing. USDC on Solana Mainnet.',
+      'Dual-chain pay-per-call quantitative intelligence for Solana: Jupiter Perps hedge sizing, exact Paradigm pm-AMM quotes, post-quantum account audits, live swap routing, and SPL token safety. USDC on Base Mainnet and Solana Mainnet.',
     network: CONFIG.networkV2,
-    networks: [CONFIG.networkV2, CONFIG.networkV1],
+    networks: [CONFIG.networkV2, CONFIG.networkV1, CONFIG.baseNetworkV2, CONFIG.baseNetworkV1],
+    networkDetails: buildNetworks(feePayer),
     asset: CONFIG.asset,
     assetSymbol: 'USDC',
-    assetDecimals: 6,
+    assetDecimals: CONFIG.assetDecimals,
     payTo: CONFIG.payTo,
+    // Dual-chain payout identities. `alsoAccepts` mirrors the same information
+    // in a flat list so Base USDC is discoverable next to Solana USDC.
+    payToByChain: { solana: CONFIG.payTo, base: CONFIG.basePayTo },
+    alsoAccepts: [
+      {
+        chain: 'base',
+        network: CONFIG.baseNetworkV2,
+        networkV1: CONFIG.baseNetworkV1,
+        asset: CONFIG.baseAsset,
+        assetSymbol: 'USDC',
+        assetDecimals: CONFIG.assetDecimals,
+        payTo: CONFIG.basePayTo,
+        extra: { ...CONFIG.baseAssetExtra },
+        scheme: 'exact'
+      },
+      {
+        chain: 'solana',
+        network: CONFIG.networkV2,
+        networkV1: CONFIG.networkV1,
+        asset: CONFIG.asset,
+        assetSymbol: 'USDC',
+        assetDecimals: CONFIG.assetDecimals,
+        payTo: CONFIG.payTo,
+        feePayer,
+        scheme: 'exact'
+      }
+    ],
     facilitator: CONFIG.facilitator,
     feePayer,
     scheme: 'exact',
     maxTimeoutSeconds: CONFIG.maxTimeoutSeconds,
+    endpointCount: ROUTE_LIST.length,
     headers: {
       paymentSignature: 'PAYMENT-SIGNATURE',
       legacyPayment: 'X-PAYMENT',
@@ -38,21 +107,48 @@ export function buildDiscoveryManifest(baseUrl = CONFIG.publicBaseUrl, feePayer 
       name: route.title,
       method: route.method,
       url: fullUrl(route.path, baseUrl),
+      previewUrl: fullUrl(DISCOVERY_PREVIEW_BY_ROUTE[route.id], baseUrl),
       description: route.description,
       price: { amountAtomic: String(route.priceAtomic), amountUsd: route.priceUsd, asset: CONFIG.asset },
+      accepts: [
+        {
+          network: CONFIG.baseNetworkV2,
+          asset: CONFIG.baseAsset,
+          payTo: CONFIG.basePayTo,
+          amountAtomic: String(route.priceAtomic)
+        },
+        {
+          network: CONFIG.networkV2,
+          asset: CONFIG.asset,
+          payTo: CONFIG.payTo,
+          amountAtomic: String(route.priceAtomic)
+        }
+      ],
       queryParams: route.query,
       outputExample: route.outputExample
     })),
     previews: [
       { url: fullUrl('/preview/pmamm', baseUrl), description: 'Free pm-AMM sample with preview:true' },
       { url: fullUrl('/preview/pq-audit', baseUrl), description: 'Free PQ audit sample' },
-      { url: fullUrl('/preview/perps-hedge', baseUrl), description: 'Free perps hedge sample' }
+      { url: fullUrl('/preview/perps-hedge', baseUrl), description: 'Free perps hedge sample' },
+      { url: fullUrl('/preview/swap-route', baseUrl), description: 'Free swap route sample' },
+      { url: fullUrl('/preview/token-safety', baseUrl), description: 'Free token safety sample (JUP by default)' }
     ],
+    mcp: {
+      transport: 'http',
+      method: 'POST',
+      url: fullUrl('/mcp', baseUrl),
+      protocolVersion: '2025-03-26',
+      jsonrpc: '2.0',
+      tools: ['perps_hedge', 'pmamm_quote', 'pq_audit', 'swap_route', 'token_safety'],
+      supports: ['initialize', 'tools/list', 'tools/call', 'ping']
+    },
     discovery: {
       wellKnown: fullUrl('/.well-known/x402', baseUrl),
       llmsTxt: fullUrl('/llms.txt', baseUrl),
       openapi: fullUrl('/openapi.json', baseUrl),
-      health: fullUrl('/api/health', baseUrl)
+      health: fullUrl('/api/health', baseUrl),
+      mcp: fullUrl('/mcp', baseUrl)
     }
   };
 }
@@ -61,20 +157,27 @@ export function buildLlmsTxt(baseUrl = CONFIG.publicBaseUrl) {
   const lines = [
     '# SOLQUANT-402',
     '',
-    '> Pay-per-call quantitative intelligence API for Solana Mainnet, priced in USDC via x402 v2 (v1 compatible).',
+    '> Dual-chain pay-per-call quantitative intelligence API for Solana, priced in USDC via x402 v2 (v1 compatible) on Base Mainnet and Solana Mainnet.',
     '',
     '## Payment',
-    `- Network (v2): ${CONFIG.networkV2}`,
-    `- Network (v1): ${CONFIG.networkV1}`,
-    `- Asset: USDC ${CONFIG.asset} (6 decimals)`,
-    `- payTo: ${CONFIG.payTo}`,
+    `- Base network (v2): ${CONFIG.baseNetworkV2} · v1: ${CONFIG.baseNetworkV1}`,
+    `- Base asset: USDC ${CONFIG.baseAsset} (6 decimals)`,
+    `- Base payTo: ${CONFIG.basePayTo}`,
+    `- Solana network (v2): ${CONFIG.networkV2} · v1: ${CONFIG.networkV1}`,
+    `- Solana asset: USDC ${CONFIG.asset} (6 decimals)`,
+    `- Solana payTo: ${CONFIG.payTo}`,
     `- Facilitator: ${CONFIG.facilitator}`,
     '- Send GET with header `PAYMENT-SIGNATURE: <base64 x402 payload>` (or legacy `X-PAYMENT`).',
-    '- No header returns HTTP 402 with a base64 `PAYMENT-REQUIRED` header and a v1+v2 `accepts` body.',
+    '- The payload network (`paymentPayload.network` or `paymentPayload.accepted.network`) selects Base or Solana verification and settlement.',
+    '- No header returns HTTP 402 with a base64 `PAYMENT-REQUIRED` header (v2 Base + v2 Solana) and a body with v2 Base, v2 Solana, v1 Base and v1 Solana accepts.',
     '- The gateway verifies, runs the handler, then settles. Upstream failures are never charged.',
     '',
-    '## Paid endpoints',
+    '## Paid endpoints (5)',
     ...ROUTE_LIST.map((route) => `- GET ${fullUrl(route.path, baseUrl)} — ${route.priceUsd} — ${route.description}`),
+    '',
+    '## MCP discovery',
+    `- POST ${fullUrl('/mcp', baseUrl)} — MCP 2025-03-26 JSON-RPC 2.0 (\`initialize\`, \`tools/list\`, \`tools/call\`, \`ping\`)`,
+    '- Tools: `perps_hedge`, `pmamm_quote`, `pq_audit`, `swap_route`, `token_safety`',
     '',
     '## Free discovery',
     `- GET ${fullUrl('/', baseUrl)} — HTML landing page`,
@@ -84,18 +187,22 @@ export function buildLlmsTxt(baseUrl = CONFIG.publicBaseUrl) {
     `- GET ${fullUrl('/preview/pmamm', baseUrl)} — free sample`,
     `- GET ${fullUrl('/preview/pq-audit', baseUrl)} — free sample`,
     `- GET ${fullUrl('/preview/perps-hedge', baseUrl)} — free sample`,
+    `- GET ${fullUrl('/preview/swap-route', baseUrl)} — free sample`,
+    `- GET ${fullUrl('/preview/token-safety', baseUrl)} — free sample`,
     '',
     '## Client example',
     '```js',
     "import { wrapFetchWithPayment } from '@x402/fetch';",
     "const paidFetch = wrapFetchWithPayment(fetch, wallet);",
-    `const res = await paidFetch('${fullUrl('/x402/pmamm-quote?p=0.35&L=100000', baseUrl)}');`,
+    `const res = await paidFetch('${fullUrl('/x402/token-safety?mint=JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', baseUrl)}');`,
     '```',
     '```sh',
-    `curl -s '${fullUrl('/x402/pmamm-quote?p=0.35', baseUrl)}' | jq .`,
+    `curl -s '${fullUrl('/preview/token-safety', baseUrl)}' | jq '{riskScore, verdict, flags}'`,
+    `curl -s -X POST '${fullUrl('/mcp', baseUrl)}' -H 'Content-Type: application/json' \\`,
+    '  -d \'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\'',
     '```',
     '',
-    'Zero API keys. Read-only data sources: Jupiter Perps, Jupiter Lite Swap, Polymarket Gamma, Solana public RPC.',
+    'Zero API keys. Read-only data sources: Jupiter Perps, Jupiter Lite Swap, DexScreener, Polymarket Gamma, Solana public RPC.',
     ''
   ];
   return lines.join('\n');
@@ -119,7 +226,12 @@ function queryParameters(route) {
     output: { type: 'string', enum: ['SOL', 'BTC', 'ETH'], default: 'SOL' },
     amountUsd: { type: 'number', minimum: 1, maximum: 1000000, default: 1000 },
     slippageBps: { type: 'integer', minimum: 1, maximum: 5000, default: 50 },
-    wallet: { type: 'string', pattern: '^[1-9A-HJ-NP-Za-km-z]{32,44}$' }
+    wallet: { type: 'string', pattern: '^[1-9A-HJ-NP-Za-km-z]{32,44}$' },
+    mint: {
+      type: 'string',
+      pattern: '^[1-9A-HJ-NP-Za-km-z]{32,44}$',
+      default: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN'
+    }
   };
   return Object.keys(route.query).map((name) => ({
     name,
@@ -137,7 +249,7 @@ export function buildOpenApi(baseUrl = CONFIG.publicBaseUrl) {
       get: {
         operationId: route.id.replace(/-/g, '_'),
         summary: route.title,
-        description: `${route.description} Price: ${route.priceUsd} USDC (${route.priceAtomic} atomic).`,
+        description: `${route.description} Price: ${route.priceUsd} USDC (${route.priceAtomic} atomic) on Base Mainnet or Solana Mainnet.`,
         parameters: queryParameters(route),
         responses: {
           200: {
@@ -167,13 +279,33 @@ export function buildOpenApi(baseUrl = CONFIG.publicBaseUrl) {
       }
     };
   }
+  paths['/mcp'] = {
+    post: {
+      operationId: 'mcp_jsonrpc',
+      summary: 'MCP JSON-RPC 2.0 discovery endpoint',
+      description:
+        'MCP 2025-03-26 JSON-RPC 2.0 endpoint. Supports initialize, tools/list, tools/call and ping for all five SOLQUANT-402 tools.',
+      requestBody: {
+        required: true,
+        content: { 'application/json': { schema: { type: 'object', additionalProperties: true } } }
+      },
+      responses: {
+        200: {
+          description: 'JSON-RPC response (single object or batch array)',
+          content: { 'application/json': { schema: { type: 'object', additionalProperties: true } } }
+        },
+        400: { description: 'JSON-RPC parse or invalid-request error' },
+        405: { description: 'Method not allowed; POST only' }
+      }
+    }
+  };
   return {
     openapi: '3.1.0',
     info: {
       title: 'SOLQUANT-402',
       version: CONFIG.version,
       description:
-        'x402 v2 + v1 Solana Mainnet USDC pay-per-call quantitative intelligence gateway. Zero API keys.',
+        'Dual-chain x402 v2 + v1 USDC pay-per-call quantitative intelligence gateway (Base Mainnet eip155:8453 + Solana Mainnet) with an MCP JSON-RPC discovery endpoint. Zero API keys.',
       license: { name: 'MIT' }
     },
     servers: [{ url: baseUrl, description: 'Cloudflare Workers production' }],
@@ -194,6 +326,16 @@ export function buildOpenApi(baseUrl = CONFIG.publicBaseUrl) {
       legacyNetwork: CONFIG.networkV1,
       asset: CONFIG.asset,
       payTo: CONFIG.payTo,
+      networks: [CONFIG.networkV2, CONFIG.baseNetworkV2],
+      alsoAccepts: [
+        {
+          network: CONFIG.baseNetworkV2,
+          legacyNetwork: CONFIG.baseNetworkV1,
+          asset: CONFIG.baseAsset,
+          payTo: CONFIG.basePayTo,
+          extra: { ...CONFIG.baseAssetExtra }
+        }
+      ],
       facilitator: CONFIG.facilitator,
       scheme: 'exact'
     }

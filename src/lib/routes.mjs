@@ -7,6 +7,7 @@ import { CONFIG } from './x402.mjs';
 import { computePmammQuote } from './pmamm.mjs';
 import { auditAddress, isValidBase58Address, pqOverheadTable } from './solana-intel.mjs';
 import { ASSETS, computePerpsHedge, computeSwapRoute } from './market.mjs';
+import { computeTokenSafety, DEFAULT_TOKEN_SAFETY_MINT, isValidMintAddress } from './token-safety.mjs';
 
 export class QueryError extends Error {
   constructor(message, field) {
@@ -68,6 +69,15 @@ export function parsePqQuery(sp) {
   return { address };
 }
 
+export function parseTokenSafetyQuery(sp) {
+  const raw = sp.get('mint');
+  const mint = raw === null || raw === '' ? DEFAULT_TOKEN_SAFETY_MINT : String(raw).trim();
+  if (!isValidMintAddress(mint)) {
+    throw new QueryError('?mint must be a base58 Solana SPL mint (32-44 chars, 32 decoded bytes)', 'mint');
+  }
+  return { mint };
+}
+
 export function parseSwapQuery(sp) {
   const input = readEnum(sp, 'input', ['usdc'], 'usdc');
   if (input !== 'usdc') throw new QueryError('?input must be USDC (the gateway prices in USDC)', 'input');
@@ -123,6 +133,25 @@ const SWAP_EXAMPLE = {
   priceImpactPct: 0.0000863837,
   routeHops: [{ label: 'Meteora DLMM', percent: 100 }],
   swapTransaction: null
+};
+
+const TOKEN_SAFETY_EXAMPLE = {
+  mint: DEFAULT_TOKEN_SAFETY_MINT,
+  network: CONFIG.networkV2,
+  token: {
+    exists: true,
+    owner: CONFIG.tokenProgram,
+    mintAuthority: null,
+    freezeAuthority: null,
+    supply: '1000000000000000',
+    decimals: 6,
+    isInitialized: true
+  },
+  market: { dexId: 'raydium', liquidityUsd: 1200000, volume24hUsd: 340000, fdvUsd: 90000000, ageHours: 720, buySellRatio24h: 1.04 },
+  roundTrip: { available: true, sellable: true, inputUsd: 100, roundTripLossBps: 62.5, routeHops: 2 },
+  riskScore: 10,
+  verdict: 'SAFE',
+  flags: []
 };
 
 export const ROUTES = Object.freeze({
@@ -200,6 +229,22 @@ export const ROUTES = Object.freeze({
       wallet: 'optional base58 pubkey for an unsigned swap tx'
     },
     bazaar: { queryParams: { input: 'USDC', output: 'SOL', amountUsd: '1000', slippageBps: '50' } }
+  },
+  '/x402/token-safety': {
+    id: 'token-safety',
+    method: 'GET',
+    path: '/x402/token-safety',
+    title: 'Token Safety',
+    description: 'Solana SPL mint safety audit: mint/freeze authority, supply, DexScreener liquidity and pair age, Jupiter $100 USDC round-trip quote for honeypot and slippage detection, deterministic 0-100 risk score and verdict.',
+    priceAtomic: 4000,
+    priceUsd: '$0.004',
+    parseQuery: parseTokenSafetyQuery,
+    handler: (params, ctx) => computeTokenSafety(params, ctx),
+    outputExample: TOKEN_SAFETY_EXAMPLE,
+    query: {
+      mint: `base58 Solana SPL mint (default JUP ${DEFAULT_TOKEN_SAFETY_MINT})`
+    },
+    bazaar: { queryParams: { mint: DEFAULT_TOKEN_SAFETY_MINT } }
   }
 });
 
@@ -221,6 +266,10 @@ export const PREVIEWS = Object.freeze({
   '/preview/swap-route': {
     route: ROUTES['/x402/swap-route'],
     params: { input: 'USDC', output: 'SOL', amountUsd: 1000, slippageBps: 50, preview: true }
+  },
+  '/preview/token-safety': {
+    route: ROUTES['/x402/token-safety'],
+    params: { mint: DEFAULT_TOKEN_SAFETY_MINT, preview: true }
   }
 });
 

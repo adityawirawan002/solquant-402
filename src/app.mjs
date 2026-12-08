@@ -7,6 +7,7 @@ import { CONFIG, getFeePayer, handlePaidRequest, jsonResponse, makeFetch, prefli
 import { ROUTES, PREVIEWS } from './lib/routes.mjs';
 import { buildDiscoveryManifest, buildLlmsTxt, buildOpenApi } from './lib/discovery.mjs';
 import { renderLanding } from './lib/render.mjs';
+import { handleMcpRequest } from './lib/mcp.mjs';
 
 function requestUrl(request) {
   return new URL(request.url);
@@ -45,6 +46,37 @@ export async function handleRequest(request, env = {}, options = {}) {
 
   const path = url.pathname.replace(/\/+$/, '') || '/';
 
+  // MCP is the only JSON-RPC surface: POST only, handled before the GET guard.
+  if (path === '/mcp') {
+    if (method === 'GET' || method === 'HEAD') {
+      return jsonResponse(
+        {
+          ok: true,
+          service: 'solquant-402',
+          transport: 'http',
+          protocolVersion: '2025-03-26',
+          method: 'POST',
+          tools: ['perps_hedge', 'pmamm_quote', 'pq_audit', 'swap_route', 'token_safety'],
+          example: { jsonrpc: '2.0', id: 1, method: 'tools/list' }
+        },
+        200,
+        { Allow: 'POST, OPTIONS' }
+      );
+    }
+    if (method !== 'POST') {
+      return jsonResponse({ ok: false, error: 'Method not allowed. Use POST or OPTIONS.' }, 405, { Allow: 'POST, OPTIONS' });
+    }
+    let body;
+    try {
+      body = await request.text();
+    } catch {
+      return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: unreadable body' } }, 400);
+    }
+    const { status, payload } = handleMcpRequest(body);
+    if (payload === null) return new Response(null, { status, headers: withCors({ 'Cache-Control': 'no-store' }) });
+    return jsonResponse(payload, status);
+  }
+
   if (method !== 'GET' && method !== 'HEAD') {
     return jsonResponse({ ok: false, error: 'Method not allowed. Use GET or OPTIONS.' }, 405, { Allow: 'GET, OPTIONS' });
   }
@@ -67,8 +99,20 @@ export async function handleRequest(request, env = {}, options = {}) {
 
   const preview = PREVIEWS[path];
   if (preview) {
+    // Previews use the canonical sample parameters but still honour explicit
+    // query overrides (e.g. /preview/token-safety?mint=...), and reject bad
+    // input with 400 exactly like the paid route.
+    let previewParams;
     try {
-      const result = await preview.route.handler({ ...preview.params, preview: true }, { env, url, request, fetchImpl, preview: true });
+      previewParams = { ...preview.params, ...preview.route.parseQuery(url.searchParams), preview: true };
+    } catch (error) {
+      return jsonResponse(
+        { ok: false, preview: true, error: error?.message || 'Invalid query parameters', field: error?.field || null },
+        400
+      );
+    }
+    try {
+      const result = await preview.route.handler(previewParams, { env, url, request, fetchImpl, preview: true });
       return jsonResponse({ ...result, preview: true }, 200);
     } catch (error) {
       return jsonResponse({ ok: false, preview: true, error: error?.message || 'Preview failed' }, 502);
@@ -117,11 +161,41 @@ export async function handleRequest(request, env = {}, options = {}) {
         networkV1: CONFIG.networkV1,
         payTo: CONFIG.payTo,
         asset: CONFIG.asset,
+        networks: [
+          {
+            chain: 'base',
+            network: CONFIG.baseNetworkV2,
+            networkV1: CONFIG.baseNetworkV1,
+            asset: CONFIG.baseAsset,
+            payTo: CONFIG.basePayTo
+          },
+          {
+            chain: 'solana',
+            network: CONFIG.networkV2,
+            networkV1: CONFIG.networkV1,
+            asset: CONFIG.asset,
+            payTo: CONFIG.payTo
+          }
+        ],
+        base: {
+          network: CONFIG.baseNetworkV2,
+          networkV1: CONFIG.baseNetworkV1,
+          asset: CONFIG.baseAsset,
+          payTo: CONFIG.basePayTo
+        },
+        solana: {
+          network: CONFIG.networkV2,
+          networkV1: CONFIG.networkV1,
+          asset: CONFIG.asset,
+          payTo: CONFIG.payTo,
+          feePayer: fee.feePayer
+        },
         facilitator: CONFIG.facilitator,
         feePayer: fee.feePayer,
         feePayerSource: fee.source,
-        endpoints: 4,
-        previews: 4,
+        endpoints: 5,
+        previews: 5,
+        mcp: '/mcp',
         uptimeCheck: new Date().toISOString()
       },
       200,
@@ -134,7 +208,7 @@ export async function handleRequest(request, env = {}, options = {}) {
       ok: false,
       error: 'Not found',
       service: 'solquant-402',
-      try: ['/', '/.well-known/x402', '/llms.txt', '/openapi.json', '/api/health', '/preview/pmamm', '/preview/pq-audit', '/preview/perps-hedge', '/preview/swap-route']
+      try: ['/', '/.well-known/x402', '/llms.txt', '/openapi.json', '/api/health', '/mcp', '/preview/pmamm', '/preview/pq-audit', '/preview/perps-hedge', '/preview/swap-route', '/preview/token-safety']
     },
     404
   );
