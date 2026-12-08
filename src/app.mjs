@@ -15,8 +15,15 @@ function requestUrl(request) {
 function publicUrl(url, env) {
   const configured = env?.PUBLIC_BASE_URL;
   if (typeof configured === 'string' && /^https?:\/\//.test(configured)) return configured.replace(/\/$/, '');
-  // Production host: canonical URL regardless of how the request arrived.
-  return CONFIG.publicBaseUrl;
+  // Serve the request on the host the caller actually reached, so the
+  // challenge `resource` URL is fetchable (workers.dev and the custom domain
+  // both front the same Worker). Local dev keeps the production canonical URL
+  // so tests and previews are byte-stable.
+  const host = url.hostname;
+  if (host === '127.0.0.1' || host === 'localhost' || host === '0.0.0.0' || host === '[::1]') {
+    return CONFIG.publicBaseUrl;
+  }
+  return `${url.protocol}//${url.host}`;
 }
 
 function absolute(url, path, env) {

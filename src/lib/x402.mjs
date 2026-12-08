@@ -23,7 +23,12 @@ export const CONFIG = Object.freeze({
   feePayerTtlMs: 5 * 60 * 1000,
   maxTimeoutSeconds: 120,
   solanaRpcPrimary: 'https://solana-rpc.publicnode.com',
+  solanaRpcAlt: 'https://solana.publicnode.com',
+  solanaRpcPocket: 'https://solana.api.pocket.network',
   solanaRpcFallback: 'https://api.mainnet-beta.solana.com',
+  solanaRpcTertiary: 'https://solana-mainnet.gateway.tatum.io',
+  jupiterHoldings: 'https://lite-api.jup.ag/ultra/v1/holdings',
+  jupiterWalletTxs: 'https://lite-api.jup.ag/ultra/v1/transactions',
   jupiterSwap: 'https://lite-api.jup.ag/swap/v1',
   jupiterPerps: 'https://perps-api.jup.ag/v1',
   polymarketGamma: 'https://gamma-api.polymarket.com',
@@ -117,9 +122,19 @@ async function fetchWithTimeout(fetchImpl, url, init = {}, timeoutMs = 8000) {
   }
 }
 
-export async function fetchJson(fetchImpl, url, init = {}, timeoutMs = 8000) {
-  const response = await fetchWithTimeout(fetchImpl, url, init, timeoutMs);
-  const text = await response.text();
+export async function fetchJson(fetchImpl, url, init = {}, timeoutMs = 8000, retries = 1) {
+  let response;
+  let text = '';
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    response = await fetchWithTimeout(fetchImpl, url, init, timeoutMs);
+    text = await response.text();
+    // One short retry for transient rate limits / upstream 5xx.
+    if ((response.status === 429 || response.status >= 500) && attempt < retries) {
+      await new Promise((resolve) => setTimeout(resolve, 220));
+      continue;
+    }
+    break;
+  }
   let json = null;
   try {
     json = text ? JSON.parse(text) : null;

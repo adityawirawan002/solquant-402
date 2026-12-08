@@ -13,7 +13,7 @@ import {
   resetFeePayerCache
 } from '../src/lib/x402.mjs';
 import { computePmammQuote, capitalPhi, phiInv, pmAmmState } from '../src/lib/pmamm.mjs';
-import { isValidBase58Address, pqOverheadTable } from '../src/lib/solana-intel.mjs';
+import { isValidBase58Address, pqOverheadTable, resetAuditCache, resetRpcBlockMemo } from '../src/lib/solana-intel.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -101,7 +101,36 @@ function makeMockFetch(overrides = {}) {
         { status: 200 }
       );
     }
-    if (url.includes('solana-rpc') || url.includes('mainnet-beta')) {
+    if (url.includes('/ultra/v1/holdings/')) {
+      return new Response(
+        JSON.stringify({
+          amount: '15000000',
+          uiAmount: 0.015,
+          tokens: {
+            [CONFIG.asset]: [
+              {
+                account: 'MockAta111111111111111111111111111111111111',
+                amount: '4000000',
+                uiAmount: 4,
+                uiAmountString: '4',
+                isFrozen: false,
+                isAssociatedTokenAccount: true,
+                decimals: 6,
+                programId: CONFIG.tokenProgram
+              }
+            ]
+          }
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (
+      url.includes('solana-rpc') ||
+      url.includes('solana.publicnode.com') ||
+      url.includes('pocket.network') ||
+      url.includes('gateway.tatum.io') ||
+      url.includes('mainnet-beta')
+    ) {
       const body = init.body ? JSON.parse(init.body) : {};
       const resultMap = {
         getAccountInfo: { context: { slot: 1 }, value: { lamports: 15000000, owner: '11111111111111111111111111111111', executable: false, data: ['', 'base64'] } },
@@ -125,7 +154,11 @@ async function json(res) {
   return JSON.parse(await res.text());
 }
 
-beforeEach(() => resetFeePayerCache());
+beforeEach(() => {
+  resetFeePayerCache();
+  resetRpcBlockMemo();
+  resetAuditCache();
+});
 
 test('all four paid routes return 402 with v2 base64 PAYMENT-REQUIRED and v1 accepts', async () => {
   const fetchImpl = makeMockFetch();
@@ -142,6 +175,7 @@ test('all four paid routes return 402 with v2 base64 PAYMENT-REQUIRED and v1 acc
     assert.equal(decoded.accepts[0].payTo, CONFIG.payTo);
     assert.equal(decoded.accepts[0].extra.feePayer, 'MockFeePayer111111111111111111111111111111');
     assert.ok(decoded.extensions.bazaar.info.input.queryParams);
+  assert.ok(decoded.resource.url.startsWith(BASE), 'challenge resource must be fetchable');
 
     const body = await json(res);
     assert.equal(body.x402Version, 2);
@@ -263,6 +297,31 @@ test('swap-route paid path returns exact decimals and hops', async () => {
   assert.equal(body.routeHops.length, 1);
 });
 
+test('swap-route with a wallet returns an unsigned versioned transaction', async () => {
+  const fetchImpl = makeMockFetch({
+    'lite-api.jup.ag/swap/v1/swap': () => ({
+      swapTransaction: 'AQAAAABtb2NrLXR4',
+      lastValidBlockHeight: 999999
+    })
+  });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const wallet = 'So11111111111111111111111111111111111111112';
+  const res = await handleRequest(
+    request(`/x402/swap-route?output=SOL&amountUsd=250&wallet=${wallet}`, { 'PAYMENT-SIGNATURE': payload }),
+    {},
+    { fetchImpl }
+  );
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.swapTransaction, 'AQAAAABtb2NrLXR4');
+  assert.equal(body.swapTransactionEncoding, 'base64');
+  assert.equal(body.lastValidBlockHeight, 999999);
+  const swapCall = fetchImpl.calls.find((c) => c.url.endsWith('/swap'));
+  assert.equal(swapCall.body.userPublicKey, wallet);
+  assert.ok(swapCall.body.quoteResponse.outAmount);
+  assert.ok(!/privateKey|secretKey/i.test(JSON.stringify(swapCall.body)));
+});
+
 test('rejected verify returns 402 and never calls settle', async () => {
   const fetchImpl = makeMockFetch({
     '/verify': () => ({ isValid: false, invalidReason: 'insufficient funds' })
@@ -346,6 +405,49 @@ test('base58 validator accepts 32-byte keys and rejects short/long/bad chars', (
   assert.equal(isValidBase58Address(''), false);
 });
 
+test('pq-audit recovers from a primary RPC rate-limit burst by racing other hosts', async () => {
+  let primaryCalls = 0;
+  const fetchImpl = makeMockFetch({
+    'publicnode.com': () => {
+      primaryCalls += 1;
+      return { status: 429, body: { jsonrpc: '2.0', error: { code: -32429, message: 'Rate limit exceeded' } } };
+    }
+  });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request('/x402/pq-audit', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.quantumRiskTier, 'MODERATE_ACTIVE_SIGNER');
+  assert.ok(primaryCalls >= 1);
+  assert.ok(fetchImpl.calls.some((c) => c.url.endsWith('/settle')));
+});
+
+test('pq-audit never settles when every RPC host is shed', async () => {
+  const shed = () => ({ status: 429, body: { error: { message: 'Rate limit exceeded' } } });
+  const fetchImpl = makeMockFetch({
+    'pocket.network': shed,
+    'publicnode.com': shed,
+    'gateway.tatum.io': shed,
+    'mainnet-beta.solana.com': shed
+  });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request('/x402/pq-audit', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 502);
+  const body = await json(res);
+  assert.equal(body.charged, false);
+  assert.ok(!fetchImpl.calls.some((c) => c.url.endsWith('/settle')));
+});
+
+test('SPL holdings come from Jupiter when RPC token accounts are blocked', async () => {
+  const fetchImpl = makeMockFetch();
+  const res = await handleRequest(request('/preview/pq-audit'), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.tokenAccountsSource, 'jupiter-ultra-holdings');
+  assert.equal(body.splTokenAccounts, 1);
+  assert.equal(body.usdcBalance, 4);
+});
+
 test('pq overhead table matches exact NIST sizes', () => {
   const table = pqOverheadTable();
   const by = Object.fromEntries(table.map((r) => [r.scheme, r]));
@@ -371,6 +473,7 @@ test('pm-AMM invariant holds and quotes are monotone in size', () => {
     assert.ok(q.matrix[i].pmAmm.avgPrice > q.matrix[i - 1].pmAmm.avgPrice);
   }
   assert.ok(q.targetTrade.invariantResidual < 1e-4);
+  assert.equal(q.mathOps, 9 * 80 + 19);
   assert.ok(q.computeMs < 50);
 });
 

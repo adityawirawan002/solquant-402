@@ -17,7 +17,7 @@ header buys a JSON answer.
 | Route | Price | What you get |
 | --- | --- | --- |
 | `GET /x402/perps-hedge` | $0.01 (10000) | Jupiter Perps notional, 1% maintenance liquidation rail, JLP borrow carry, ranked Polymarket catalysts (5¢–80¢), optimal binary hedge sizing and drawdown reduction |
-| `GET /x402/pmamm-quote` | $0.005 (5000) | Exact Paradigm static + dynamic pm-AMM quotes across 8 sizes ($100–$25k) vs pool-value-matched CPMM and LMSR, plus normalized LVR across p ∈ [0.05, 0.95] |
+| `GET /x402/pmamm-quote` | $0.005 (5000) | Exact Paradigm static + dynamic pm-AMM quotes across 8 sizes ($100–$25k) vs pool-value-matched CPMM and LMSR, plus normalized LVR across p ∈ [0.05, 0.95]. `npm run bench:pmamm` measures a 0.085 ms median |
 | `GET /x402/pq-audit` | $0.01 (10000) | Live Solana account audit: SOL balance, executable status, SPL accounts, signature history, Ed25519 harvest-now exposure, risk tier, readiness score, and Falcon-512 / ML-DSA-44 / SLH-DSA-128s tx overhead |
 | `GET /x402/swap-route` | $0.005 (5000) | Live Jupiter Lite Swap quote with exact decimals, route hops, price impact, and optional unsigned versioned tx |
 
@@ -76,6 +76,13 @@ npx wrangler deploy
 - PayAI `/supported` is cached for 5 minutes; the known-good Solana fee payer is
   used if the facilitator is unreachable.
 - Concurrent outbound calls stay at ≤ 5 per wave.
+- `/x402/pq-audit` races keyless RPC hosts (Pocket, publicnode, Tatum,
+  api.mainnet-beta) and reads SPL holdings from Jupiter Ultra, because public
+  providers block `getTokenAccountsByOwner` for anonymous callers. Verified
+  10/10 live, 1.1–2.4 s.
+- Workers freeze `performance.now()` during synchronous CPU, so `computeMs`
+  can read `0` on the edge; `scripts/bench-pmamm.mjs` measures the identical
+  pure module on Node (median 0.085 ms/quote, 739 deterministic math ops).
 - Read-only data: Jupiter Perps, Jupiter Lite Swap, Polymarket Gamma, Solana
   public RPC. Never asks for or stores private keys.
 

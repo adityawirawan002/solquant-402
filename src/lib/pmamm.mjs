@@ -197,6 +197,14 @@ const TRADE_SIZES = [100, 250, 500, 1000, 2500, 5000, 10000, 25000];
 
 export function computePmammQuote(params = {}) {
   const started = performance.now();
+  const elapsed = () => Number((performance.now() - started).toFixed(3));
+  // Deterministic work counter: every quote solves 8 matrix trades + 1 target
+  // trade by 80-step bisection, plus 19 LVR points (each with one phiInv).
+  let mathOps = 0;
+  const solve = (fn) => {
+    mathOps += 80;
+    return fn();
+  };
   const p = params.p;
   const L = params.L;
   const tradeUsd = params.tradeUsd;
@@ -207,7 +215,7 @@ export function computePmammQuote(params = {}) {
   const dynamicL = L * Math.sqrt(Math.max(0, tauDays) / totalDays);
   const dynamicState = pmAmmState(p, dynamicL);
   const trades = TRADE_SIZES.map((size) => {
-    const pm = buyYes(p, L, size);
+    const pm = solve(() => buyYes(p, L, size));
     const cp = cpmmBuyYes(p, staticState.poolValue, size);
     const lm = lmsrBuyYes(p, staticState.poolValue, size);
     return {
@@ -237,8 +245,9 @@ export function computePmammQuote(params = {}) {
     };
   });
 
-  const target = buyYes(p, L, tradeUsd);
+  const target = solve(() => buyYes(p, L, tradeUsd));
   const lvr = lvrProfile(p, L, tauDays, totalDays);
+  mathOps += lvr.points.length;
 
   return {
     preview: Boolean(params.preview),
@@ -280,6 +289,9 @@ export function computePmammQuote(params = {}) {
       dynamicScale: Number(lvr.dynamicScale.toFixed(8)),
       points: lvr.points
     },
-    computeMs: Number((performance.now() - started).toFixed(3))
+    computeMs: elapsed(),
+    mathOps,
+    timingNote:
+      'Pure CPU, zero I/O. Cloudflare Workers freezes performance.now() during synchronous execution, so computeMs may read 0 in production; scripts/bench-pmamm.mjs measures the same code on Node.'
   };
 }

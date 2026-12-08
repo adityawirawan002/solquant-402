@@ -11,6 +11,7 @@
   "scripts": {
     "start": "node src/server.mjs",
     "build:worker": "node scripts/build-worker.mjs",
-    "test": "node scripts/build-worker.mjs && node --test"
+    "test": "node scripts/build-worker.mjs && node --test",
+    "bench:pmamm": "node scripts/bench-pmamm.mjs"
   }
 }
