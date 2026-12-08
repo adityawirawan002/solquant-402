@@ -244,7 +244,17 @@ test('all five paid routes return 402 with dual-chain v2 PAYMENT-REQUIRED and v1
     assert.equal(decoded.accepts[1].network, BASE_NETWORK);
     assert.equal(decoded.accepts[1].asset, CONFIG.baseAsset);
     assert.equal(decoded.accepts[1].payTo, CONFIG.basePayTo);
-    assert.deepEqual(decoded.accepts[1].extra, { name: 'USD Coin', version: '2' });
+    // v2 `extra` is free-form; Base keeps EIP-712 fields and adds the
+    // Bazaar-visible resource/description/mimeType display trio.
+    assert.equal(decoded.accepts[1].extra.name, 'USD Coin');
+    assert.equal(decoded.accepts[1].extra.version, '2');
+    assert.equal(decoded.accepts[1].extra.mimeType, 'application/json');
+    assert.equal(decoded.accepts[1].extra.resource, `${BASE}${path}`);
+    assert.ok(decoded.accepts[1].extra.description.length > 20);
+    // Solana keeps the sponsored feePayer plus the same display trio.
+    assert.equal(decoded.accepts[0].extra.mimeType, 'application/json');
+    assert.equal(decoded.accepts[0].extra.resource, `${BASE}${path}`);
+    assert.equal(decoded.accepts[0].extra.description, decoded.accepts[1].extra.description);
     assert.ok(decoded.extensions.bazaar.info.input.queryParams);
     assert.equal(decoded.extensions.bazaar.info.output.type, 'json');
     assert.ok(decoded.extensions.bazaar.info.output.example);
@@ -796,7 +806,9 @@ test('Base v2 payment payload verifies and settles against eip155:8453 requireme
   assert.equal(verifyCall.body.paymentRequirements.network, BASE_NETWORK);
   assert.equal(verifyCall.body.paymentRequirements.asset, CONFIG.baseAsset);
   assert.equal(verifyCall.body.paymentRequirements.payTo, CONFIG.basePayTo);
-  assert.deepEqual(verifyCall.body.paymentRequirements.extra, { name: 'USD Coin', version: '2' });
+  assert.equal(verifyCall.body.paymentRequirements.extra.name, 'USD Coin');
+  assert.equal(verifyCall.body.paymentRequirements.extra.version, '2');
+  assert.equal(verifyCall.body.paymentRequirements.extra.resource, `${BASE}/x402/token-safety`);
   const settleCall = fetchImpl.calls.find((c) => c.url.endsWith('/settle'));
   assert.equal(settleCall.body.paymentRequirements.network, BASE_NETWORK);
   const receipt = JSON.parse(base64DecodeUtf8(res.headers.get('PAYMENT-RESPONSE')));
@@ -1027,7 +1039,8 @@ test('discovery manifest lists Base USDC alongside Solana USDC in alsoAccepts', 
   const sol = body.alsoAccepts.find((a) => a.network === SOLANA_NETWORK);
   assert.equal(base.asset, CONFIG.baseAsset);
   assert.equal(base.payTo, CONFIG.basePayTo);
-  assert.deepEqual(base.extra, { name: 'USD Coin', version: '2' });
+  assert.equal(base.extra.name, 'USD Coin');
+  assert.equal(base.extra.version, '2');
   assert.equal(sol.asset, CONFIG.asset);
   assert.equal(sol.payTo, CONFIG.payTo);
   assert.equal(body.mcp.url, `${BASE}/mcp`);

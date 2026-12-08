@@ -211,6 +211,18 @@ export async function getFeePayer(fetchImpl, options = {}) {
   };
 }
 
+/** Fields live Bazaar entries carry inside `accepts[].extra`. `extra` is a
+ * free-form map in x402 v2, so strict v2 clients ignore these v1-style display
+ * fields while v1-style indexers can still read resource/description/mimeType. */
+function v2Extra(route, url, base = {}) {
+  return {
+    ...base,
+    mimeType: 'application/json',
+    resource: String(url),
+    description: route.description
+  };
+}
+
 export function buildV2Accept(route, url, feePayer, chain = 'solana') {
   if (chain === 'base') {
     return {
@@ -220,7 +232,7 @@ export function buildV2Accept(route, url, feePayer, chain = 'solana') {
       asset: CONFIG.baseAsset,
       payTo: CONFIG.basePayTo,
       maxTimeoutSeconds: CONFIG.maxTimeoutSeconds,
-      extra: { ...CONFIG.baseAssetExtra }
+      extra: v2Extra(route, url, { ...CONFIG.baseAssetExtra })
     };
   }
   return {
@@ -230,7 +242,7 @@ export function buildV2Accept(route, url, feePayer, chain = 'solana') {
     asset: CONFIG.asset,
     payTo: CONFIG.payTo,
     maxTimeoutSeconds: CONFIG.maxTimeoutSeconds,
-    extra: { feePayer }
+    extra: v2Extra(route, url, { feePayer })
   };
 }
 
@@ -400,7 +412,7 @@ export function paymentRequirementsFor(route, url, version, feePayer, chain = 's
       asset: CONFIG.baseAsset,
       payTo: CONFIG.basePayTo,
       maxTimeoutSeconds: CONFIG.maxTimeoutSeconds,
-      extra: { ...CONFIG.baseAssetExtra }
+      extra: v2Extra(route, url, { ...CONFIG.baseAssetExtra })
     };
   }
   if (version === 1) {
@@ -426,7 +438,7 @@ export function paymentRequirementsFor(route, url, version, feePayer, chain = 's
     asset: CONFIG.asset,
     payTo: CONFIG.payTo,
     maxTimeoutSeconds: CONFIG.maxTimeoutSeconds,
-    extra: { feePayer }
+    extra: v2Extra(route, url, { feePayer })
   };
 }
 
