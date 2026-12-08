@@ -6,7 +6,7 @@ Production-grade **x402 v2 + v1** pay-per-call quantitative intelligence API for
 No API keys. No accounts. No npm runtime dependencies. A signed USDC payment
 header buys a JSON answer.
 
-- Live: <https://solquant-402.moni-craft.workers.dev>
+- Live: <https://x402.monis.dpdns.org>
 - Merchant `payTo`: `AWLoj1kvKdq5BGWVa4BVhUyyp7RUpwYDBS6sfUdHa8DA`
 - Asset: USDC `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` (6 decimals)
 - Network v2: `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` · v1: `solana`

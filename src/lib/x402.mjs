@@ -11,7 +11,7 @@ export const CONFIG = Object.freeze({
   service: 'solquant-402',
   version: '1.0.0',
   name: 'SOLQUANT-402',
-  publicBaseUrl: 'https://solquant-402.moni-craft.workers.dev',
+  publicBaseUrl: 'https://x402.monis.dpdns.org',
   networkV2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
   networkV1: 'solana',
   asset: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
