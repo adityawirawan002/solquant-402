@@ -57,7 +57,8 @@ export function renderLanding({ feePayer, feePayerSource, baseUrl = CONFIG.publi
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SOLQUANT-402 — Dual-Chain x402 Quant Intelligence</title>
 <meta name="description" content="Pay-per-call quantitative intelligence for Solana. Jupiter Perps hedge sizing, exact Paradigm pm-AMM quotes, PQ account audits, live swap routing, SPL token safety. USDC on Base Mainnet + Solana Mainnet via x402 v2 + v1, plus an MCP JSON-RPC endpoint.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%23070b0a'/%3E%3Ctext x='50' y='68' font-size='54' font-family='monospace' fill='%2334e6a0' text-anchor='middle'%3E%E2%9F%A9%3C/text%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="apple-touch-icon" href="/favicon.svg">
 <style>
 :root{--bg:#070b0a;--panel:#0c1210;--line:#1b2a24;--ink:#d7e4de;--dim:#7c958a;--acc:#34e6a0;--amber:#f5c56b;--mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}
 *{box-sizing:border-box}
@@ -203,3 +204,5 @@ X-PAYMENT-RESPONSE: &lt;same receipt, v1 clients&gt;</pre>
 </body>
 </html>`;
 }
+
+export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="18" fill="#070b0a"/><text x="50" y="68" font-size="54" font-family="monospace" fill="#34e6a0" text-anchor="middle">\u29f9</text></svg>`;

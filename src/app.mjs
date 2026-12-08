@@ -6,7 +6,7 @@
 import { CONFIG, getFeePayer, handlePaidRequest, jsonResponse, makeFetch, preflightResponse, textResponse, withCors } from './lib/x402.mjs';
 import { ROUTES, PREVIEWS } from './lib/routes.mjs';
 import { buildDiscoveryManifest, buildLlmsTxt, buildOpenApi } from './lib/discovery.mjs';
-import { renderLanding } from './lib/render.mjs';
+import { renderLanding, FAVICON_SVG } from './lib/render.mjs';
 import { handleMcpRequest } from './lib/mcp.mjs';
 
 function requestUrl(request) {
@@ -137,6 +137,16 @@ export async function handleRequest(request, env = {}, options = {}) {
     const fee = await getFeePayer(fetchImpl);
     return jsonResponse(buildDiscoveryManifest(publicUrl(url, env), fee.feePayer), 200, {
       'Cache-Control': 'public, max-age=60'
+    });
+  }
+
+  if (path === '/favicon.svg' || path === '/favicon.ico') {
+    return new Response(FAVICON_SVG, {
+      status: 200,
+      headers: withCors({
+        'Content-Type': 'image/svg+xml; charset=utf-8',
+        'Cache-Control': 'public, max-age=86400'
+      })
     });
   }
 

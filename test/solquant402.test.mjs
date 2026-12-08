@@ -613,6 +613,17 @@ test('discovery manifest is a complete dual-chain v2 resource-server document', 
   assert.ok(body.instructions.includes('PAYMENT-SIGNATURE'));
 });
 
+test('favicon is served at /favicon.svg and the landing page links it', async () => {
+  const fetchImpl = makeMockFetch();
+  const icon = await handleRequest(request('/favicon.svg'), {}, { fetchImpl });
+  assert.equal(icon.status, 200);
+  assert.match(icon.headers.get('Content-Type'), /image\/svg\+xml/);
+  const svg = await icon.text();
+  assert.ok(svg.startsWith('<svg'));
+  const html = await (await handleRequest(request('/'), {}, { fetchImpl })).text();
+  assert.ok(html.includes('href="/favicon.svg"'));
+});
+
 test('llms.txt is plain text with all endpoints and payment instructions', async () => {
   const res = await handleRequest(request('/llms.txt'), {}, { fetchImpl: makeMockFetch() });
   assert.equal(res.status, 200);
