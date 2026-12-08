@@ -20,10 +20,47 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const BASE = 'https://x402.monis.dpdns.org';
 
-const PAID_ROUTES = ['/x402/perps-hedge', '/x402/pmamm-quote', '/x402/pq-audit', '/x402/swap-route', '/x402/token-safety'];
+const PAID_ROUTES = [
+  '/x402/perps-hedge',
+  '/x402/pmamm-quote',
+  '/x402/pq-audit',
+  '/x402/swap-route',
+  '/x402/token-safety',
+  '/x402/token-verdict',
+  '/x402/wallet-risk',
+  '/x402/smart-money'
+];
+const LEGACY_ROUTES = ['/x402/perps-hedge', '/x402/pmamm-quote', '/x402/pq-audit', '/x402/swap-route', '/x402/token-safety'];
 const JUP_MINT = 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN';
 const BASE_NETWORK = 'eip155:8453';
 const SOLANA_NETWORK = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+const BASE_AERO = '0x940181a94A35A4569E4529A3CDfB74e38FD98631';
+const BASE_DUST = '0x4ed4E862860beD51a9570b96d89aF5E1B0Efefed';
+const SOL_WALLET = 'AWLoj1kvKdq5BGWVa4BVhUyyp7RUpwYDBS6sfUdHa8DA';
+const BASE_WALLET = '0x4818deE3BC53a7a77E66B33979274F4C1fc4F54a';
+
+function dexPair({ chainId, base, symbol, liquidity, volume24h, buys, sells, volume1h, buys1h, sells1h, priceChange1h }) {
+  return {
+    chainId,
+    dexId: chainId === 'base' ? 'aerodrome' : 'raydium',
+    pairAddress: `Pair${symbol}1111111111111111111111111111111`,
+    baseToken: { address: base, symbol, name: symbol },
+    quoteToken: { address: chainId === 'base' ? CONFIG.baseAsset : CONFIG.asset, symbol: 'USDC' },
+    priceUsd: '1.25',
+    liquidity: { usd: liquidity },
+    volume: { m5: 900, h1: volume1h, h6: volume1h * 6, h24: volume24h },
+    fdv: 50_000_000,
+    marketCap: 40_000_000,
+    pairCreatedAt: 1700000000000,
+    txns: {
+      m5: { buys: 4, sells: 3 },
+      h1: { buys: buys1h, sells: sells1h },
+      h6: { buys: buys1h * 6, sells: sells1h * 6 },
+      h24: { buys, sells }
+    },
+    priceChange: { m5: 0.2, h1: priceChange1h, h6: priceChange1h * 2, h24: 9.5 }
+  };
+}
 
 function makeMockFetch(overrides = {}) {
   const calls = [];
@@ -134,7 +171,72 @@ function makeMockFetch(overrides = {}) {
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
     }
+    if (url.includes('token-boosts/top')) {
+      return new Response(
+        JSON.stringify([
+          { chainId: 'solana', tokenAddress: JUP_MINT, totalAmount: 500, icon: null, description: null },
+          { chainId: 'solana', tokenAddress: 'So11111111111111111111111111111111111111112', totalAmount: 300 },
+          { chainId: 'base', tokenAddress: BASE_AERO, totalAmount: 250 },
+          { chainId: 'base', tokenAddress: BASE_DUST, totalAmount: 100 }
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
     if (url.includes('api.dexscreener.com')) {
+      const lookup = decodeURIComponent(url.split('/tokens/')[1] || '');
+      const wanted = lookup.split(',').map((v) => v.toLowerCase());
+      const rows = [];
+      if (wanted.some((w) => w === JUP_MINT.toLowerCase() || w === 'jup')) {
+        rows.push(dexPair({
+          chainId: 'solana',
+          base: JUP_MINT,
+          symbol: 'JUP',
+          liquidity: 1200000,
+          volume24h: 340000,
+          buys: 1040,
+          sells: 1000,
+          volume1h: 42000,
+          buys1h: 60,
+          sells1h: 40,
+          priceChange1h: 1.8
+        }));
+      }
+      if (wanted.some((w) => w === BASE_AERO.toLowerCase())) {
+        rows.push(dexPair({
+          chainId: 'base',
+          base: BASE_AERO,
+          symbol: 'AERO',
+          liquidity: 2400000,
+          volume24h: 900000,
+          buys: 2100,
+          sells: 1700,
+          volume1h: 120000,
+          buys1h: 150,
+          sells1h: 90,
+          priceChange1h: 2.4
+        }));
+      }
+      if (wanted.some((w) => w === BASE_DUST.toLowerCase())) {
+        rows.push(dexPair({
+          chainId: 'base',
+          base: BASE_DUST,
+          symbol: 'DUST',
+          liquidity: 8000,
+          volume24h: 500,
+          buys: 2,
+          sells: 3,
+          volume1h: 5,
+          buys1h: 1,
+          sells1h: 1,
+          priceChange1h: -0.4
+        }));
+      }
+      if (rows.length) {
+        return new Response(JSON.stringify({ schemaVersion: '1.0.0', pairs: rows }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
       return new Response(
         JSON.stringify({
           schemaVersion: '1.0.0',
@@ -157,6 +259,40 @@ function makeMockFetch(overrides = {}) {
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
+    }
+    if (url.includes('blockscout')) {
+      return new Response(
+        JSON.stringify({
+          items: [
+            { token: { address: '0xabc0000000000000000000000000000000000001', symbol: 'XYZ', decimals: 18 }, value: '1000000000000000000' }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url.includes('mainnet.base.org') || url.includes('base.publicnode.com') || url.includes('base.llamarpc.com')) {
+      const body = init.body ? JSON.parse(init.body) : {};
+      const slot = (v) => v.toString(16).padStart(64, '0');
+      const stringAbi = (text) => '0x' + slot(32) + slot(text.length) + Buffer.from(text).toString('hex').padEnd(64, '0');
+      const isUsdc = body?.params?.[0]?.to?.toLowerCase() === CONFIG.baseAsset.toLowerCase();
+      const resultMap = {
+        eth_getCode: '0x6080604052348015600f57600080fd5b50',
+        eth_getBalance: '0x16345785d8a0000',
+        eth_getTransactionCount: '0x2a',
+        eth_call: isUsdc ? '0x' + slot(250_000_000) : '0x' + slot(0)
+      };
+      let result = resultMap[body.method] ?? '0x0';
+      if (body.method === 'eth_call') {
+        const data = body?.params?.[0]?.data || '';
+        if (data.startsWith('0x313ce567')) result = '0x' + slot(18);
+        else if (data.startsWith('0x18160ddd')) result = '0x' + slot(10n ** 27n);
+        else if (data.startsWith('0x95d89b41')) result = stringAbi('AERO');
+        else if (data.startsWith('0x70a08231')) result = '0x' + slot(isUsdc ? 250_000_000 : 0);
+      }
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
     }
     if (
       url.includes('solana-rpc') ||
@@ -200,8 +336,25 @@ function makeMockFetch(overrides = {}) {
       }
       const resultMap = {
         getAccountInfo: { context: { slot: 1 }, value: { lamports: 15000000, owner: '11111111111111111111111111111111', executable: false, data: ['', 'base64'] } },
-        getSignaturesForAddress: [{ signature: 'Sig1', blockTime: 1700000000, err: null }],
-        getTokenAccountsByOwner: { context: { slot: 1 }, value: [{ account: { data: { parsed: { info: { mint: CONFIG.asset, tokenAmount: { uiAmount: 4 } } } } } }] },
+        getBalance: { context: { slot: 1 }, value: 250_000_000 },
+        getTokenLargestAccounts: {
+          context: { slot: 1 },
+          value: [
+            { address: 'Top1', uiAmount: 100000000000000, amount: '100000000000000', decimals: 6 },
+            { address: 'Top2', uiAmount: 50000000000000, amount: '50000000000000', decimals: 6 }
+          ]
+        },
+        getSignaturesForAddress: [
+          { signature: 'Sig1', blockTime: 1700000000, err: null },
+          { signature: 'Sig2', blockTime: 1700000001, err: { InstructionError: [0, 'Custom'] } }
+        ],
+        getTokenAccountsByOwner: {
+          context: { slot: 1 },
+          value: [
+            { account: { data: { parsed: { info: { mint: CONFIG.asset, tokenAmount: { uiAmount: 4, decimals: 6 }, state: 'initialized' } } } } },
+            { account: { data: { parsed: { info: { mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', tokenAmount: { uiAmount: 1500000, decimals: 5 }, state: 'initialized' } } } } }
+          ]
+        },
         getTransaction: { slot: 1, transaction: { message: { accountKeys: [{ pubkey: CONFIG.payTo, signer: true }] } } }
       };
       return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: resultMap[body.method] ?? null }), { status: 200 });
@@ -303,7 +456,10 @@ test('exact prices per endpoint', async () => {
     '/x402/pmamm-quote': '5000',
     '/x402/pq-audit': '10000',
     '/x402/swap-route': '5000',
-    '/x402/token-safety': '4000'
+    '/x402/token-safety': '4000',
+    '/x402/token-verdict': '10000',
+    '/x402/wallet-risk': '8000',
+    '/x402/smart-money': '10000'
   });
 });
 
@@ -600,7 +756,7 @@ test('discovery manifest is a complete dual-chain v2 resource-server document', 
   assert.equal(body.payTo, CONFIG.payTo);
   assert.equal(body.facilitator, CONFIG.facilitator);
   assert.equal(body.feePayer, 'MockFeePayer111111111111111111111111111111');
-  assert.equal(body.resources.length, 5);
+  assert.equal(body.resources.length, 8);
   for (const resource of body.resources) {
     assert.equal(typeof resource, 'string');
     assert.ok(resource.startsWith(`${BASE}/x402/`));
@@ -610,9 +766,12 @@ test('discovery manifest is a complete dual-chain v2 resource-server document', 
     `${BASE}/x402/pmamm-quote`,
     `${BASE}/x402/pq-audit`,
     `${BASE}/x402/swap-route`,
-    `${BASE}/x402/token-safety`
+    `${BASE}/x402/token-safety`,
+    `${BASE}/x402/token-verdict`,
+    `${BASE}/x402/wallet-risk`,
+    `${BASE}/x402/smart-money`
   ]);
-  assert.equal(body.endpoints.length, 5);
+  assert.equal(body.endpoints.length, 8);
   for (const endpoint of body.endpoints) {
     assert.ok(endpoint.url.startsWith(BASE));
     assert.ok(endpoint.price.amountAtomic);
@@ -644,7 +803,7 @@ test('llms.txt is plain text with all endpoints and payment instructions', async
   for (const path of PAID_ROUTES) assert.ok(text.includes(path), path);
 });
 
-test('openapi.json is 3.1.0 with five paths plus /mcp and 402 headers', async () => {
+test('openapi.json is 3.1.0 with eight paths plus /mcp and 402 headers', async () => {
   const res = await handleRequest(request('/openapi.json'), {}, { fetchImpl: makeMockFetch() });
   assert.equal(res.status, 200);
   const spec = await json(res);
@@ -670,18 +829,19 @@ test('openapi.json is 3.1.0 with five paths plus /mcp and 402 headers', async ()
   assert.equal(spec.paths['/mcp'].post.security.length, 0);
 });
 
-test('health reports 5 endpoints, both networks, payTo and live feePayer', async () => {
+test('health reports 8 endpoints, both networks, payTo and live feePayer', async () => {
   const res = await handleRequest(request('/api/health'), {}, { fetchImpl: makeMockFetch() });
   assert.equal(res.status, 200);
   const body = await json(res);
   assert.equal(body.ok, true);
   assert.equal(body.service, 'solquant-402');
-  assert.equal(body.version, '1.1.0');
+  assert.equal(body.version, '1.2.0');
   assert.equal(body.network, CONFIG.networkV2);
   assert.equal(body.payTo, CONFIG.payTo);
   assert.equal(body.facilitator, CONFIG.facilitator);
   assert.equal(body.feePayer, 'MockFeePayer111111111111111111111111111111');
-  assert.equal(body.endpoints, 5);
+  assert.equal(body.endpoints, 8);
+  assert.equal(body.previews, 8);
 });
 
 test('landing page is HTML with all endpoints, both chains, prices, payTo and feePayer', async () => {
@@ -977,13 +1137,22 @@ test('POST /mcp initialize returns MCP 2025-03-26 server info', async () => {
   assert.ok(body.result.capabilities.tools);
 });
 
-test('POST /mcp tools/list advertises all five tools with x402 URLs, dual-chain prices and schemas', async () => {
+test('POST /mcp tools/list advertises all eight tools with x402 URLs, dual-chain prices and schemas', async () => {
   const res = await handleRequest(postRequest('/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/list' }), {}, { fetchImpl: makeMockFetch() });
   assert.equal(res.status, 200);
   const body = await json(res);
   const tools = body.result.tools;
-  assert.equal(tools.length, 5);
-  assert.deepEqual(tools.map((t) => t.name), ['perps_hedge', 'pmamm_quote', 'pq_audit', 'swap_route', 'token_safety']);
+  assert.equal(tools.length, 8);
+  assert.deepEqual(tools.map((t) => t.name), [
+    'perps_hedge',
+    'pmamm_quote',
+    'pq_audit',
+    'swap_route',
+    'token_safety',
+    'token_verdict',
+    'wallet_risk',
+    'smart_money'
+  ]);
   const safety = tools.find((t) => t.name === 'token_safety');
   assert.equal(safety._meta['solquant/x402Url'], `${BASE}/x402/token-safety`);
   assert.equal(safety._meta['solquant/previewUrl'], `${BASE}/preview/token-safety`);
@@ -1030,7 +1199,7 @@ test('POST /mcp tools/call explains the paid and preview URLs; ping and errors a
 test('discovery manifest lists Base USDC alongside Solana USDC in alsoAccepts', async () => {
   const res = await handleRequest(request('/.well-known/x402'), {}, { fetchImpl: makeMockFetch() });
   const body = await json(res);
-  assert.equal(body.endpointCount, 5);
+  assert.equal(body.endpointCount, 8);
   assert.ok(body.networks.includes(BASE_NETWORK));
   assert.ok(body.networks.includes(SOLANA_NETWORK));
   assert.equal(body.payToByChain.base, CONFIG.basePayTo);
@@ -1044,7 +1213,7 @@ test('discovery manifest lists Base USDC alongside Solana USDC in alsoAccepts', 
   assert.equal(sol.asset, CONFIG.asset);
   assert.equal(sol.payTo, CONFIG.payTo);
   assert.equal(body.mcp.url, `${BASE}/mcp`);
-  assert.equal(body.previews.length, 5);
+  assert.equal(body.previews.length, 8);
 });
 
 test('openapi + landing + health surface token-safety, /mcp and both chains', async () => {
@@ -1052,7 +1221,7 @@ test('openapi + landing + health surface token-safety, /mcp and both chains', as
   const spec = await json(await handleRequest(request('/openapi.json'), {}, { fetchImpl }));
   assert.ok(spec.paths['/x402/token-safety']);
   assert.ok(spec.paths['/mcp'].post);
-  assert.equal(spec.info.version, '1.1.0');
+  assert.equal(spec.info.version, '1.2.0');
   assert.ok(spec['x-x402'].networks.includes(BASE_NETWORK));
   assert.equal(spec['x-x402'].alsoAccepts[0].payTo, CONFIG.basePayTo);
 
@@ -1066,7 +1235,7 @@ test('openapi + landing + health surface token-safety, /mcp and both chains', as
   assert.ok(html.includes(CONFIG.baseAsset));
 
   const health = await json(await handleRequest(request('/api/health'), {}, { fetchImpl }));
-  assert.equal(health.endpoints, 5);
+  assert.equal(health.endpoints, 8);
   assert.equal(health.base.payTo, CONFIG.basePayTo);
   assert.equal(health.base.network, BASE_NETWORK);
   assert.equal(health.solana.payTo, CONFIG.payTo);
@@ -1080,4 +1249,689 @@ test('bundled worker contains token-safety + MCP and still has no node builtins'
   assert.ok(code.includes(CONFIG.basePayTo));
   assert.ok(!/from\s+['"]node:/.test(code));
   assert.ok(!/\brequire\s*\(/.test(code));
+});
+
+/* ───────────────────────── v1.2 token-verdict ───────────────────────── */
+
+test('token-verdict Solana: mint/freeze authority, top-10 concentration, Jupiter round trip, PASS verdict', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request('/x402/token-verdict?symbol=JUP', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.chain, 'solana');
+  assert.equal(body.address, JUP_MINT);
+  assert.equal(body.verdict, 'PASS');
+  assert.equal(body.verdict_score, 100);
+  assert.deepEqual(body.risk_flags, []);
+  assert.equal(body.metrics.top10_holder_pct, 15);
+  assert.equal(body.metrics.liquidity_usd, 1200000);
+  assert.equal(body.metrics.volume_24h_usd, 340000);
+  assert.equal(body.metrics.roundtrip_slippage_bps, 50);
+  assert.equal(body.metrics.contract_verified_code, null);
+  assert.equal(body.token.mint_authority, null);
+  assert.equal(body.token.freeze_authority, null);
+  assert.equal(body.roundtrip.sellable, true);
+  assert.match(body.disclaimer, /not investment advice/);
+  assert.equal(body.provenance.fetched_at.length > 10, true);
+  assert.deepEqual(body.warnings, []);
+  assert.equal(body.payment.amountAtomic, '10000');
+  assert.ok(fetchImpl.calls.some((c) => c.body?.method === 'getTokenLargestAccounts'));
+  assert.ok(fetchImpl.calls.some((c) => c.url.includes('/quote')));
+});
+
+test('token-verdict Base: eth_getCode + ABI decimals/supply/symbol decode, chainId filtered pairs', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request(`/x402/token-verdict?address=${BASE_AERO}`, { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.chain, 'base');
+  assert.equal(body.address, BASE_AERO);
+  assert.equal(body.symbol, 'AERO');
+  assert.equal(body.verdict, 'PASS');
+  assert.equal(body.metrics.contract_verified_code, true);
+  assert.equal(body.metrics.decimals, 18);
+  assert.equal(body.metrics.supply, '1000000000000000000000000000');
+  assert.equal(body.metrics.supply_ui, 1000000000);
+  assert.equal(body.metrics.liquidity_usd, 2400000);
+  assert.equal(body.metrics.roundtrip_slippage_bps, null);
+  assert.equal(body.roundtrip, null);
+  assert.equal(body.payment.amountAtomic, '10000');
+  // Base path must never call Solana RPC or Jupiter.
+  assert.ok(!fetchImpl.calls.some((c) => c.url.includes('pocket.network')));
+  assert.ok(!fetchImpl.calls.some((c) => c.url.includes('lite-api.jup.ag')));
+});
+
+test('token-verdict accepts ?mint alias, symbol+chain, and auto-detects 0x addresses', async () => {
+  const fetchImpl = makeMockFetch();
+  for (const path of [
+    `/x402/token-verdict?mint=${JUP_MINT}`,
+    '/x402/token-verdict?symbol=JUP&chain=solana',
+    `/x402/token-verdict?address=${BASE_AERO}&chain=base`
+  ]) {
+    const res = await handleRequest(request(path), {}, { fetchImpl });
+    assert.equal(res.status, 402, path);
+    const decoded = JSON.parse(base64DecodeUtf8(res.headers.get('PAYMENT-REQUIRED')));
+    assert.equal(decoded.accepts[0].amount, '10000');
+  }
+});
+
+test('token-verdict bare URL returns 402 so indexers can price it (no 400)', async () => {
+  const res = await handleRequest(request('/x402/token-verdict'), {}, { fetchImpl: makeMockFetch() });
+  assert.equal(res.status, 402);
+  assert.equal(JSON.parse(base64DecodeUtf8(res.headers.get('PAYMENT-REQUIRED'))).accepts.length, 2);
+});
+
+test('token-verdict rejects malformed/mismatched input with 400 before any charge', async () => {
+  const fetchImpl = makeMockFetch();
+  const cases = [
+    ['/x402/token-verdict?address=0xdeadbeef', /EVM address/],
+    ['/x402/token-verdict?address=not-an-address', /base58/],
+    ['/x402/token-verdict?symbol=NOTATOKEN', /Unknown symbol/],
+    [`/x402/token-verdict?address=${BASE_AERO}&chain=solana`, /does not match/],
+    [`/x402/token-verdict?address=${JUP_MINT}&chain=base`, /does not match/],
+    ['/x402/token-verdict?symbol=JUP&chain=ethereum', /chain must be one of/]
+  ];
+  for (const [path, pattern] of cases) {
+    const res = await handleRequest(request(path), {}, { fetchImpl });
+    assert.equal(res.status, 400, path);
+    assert.match((await json(res)).error, pattern, path);
+  }
+  assert.equal(fetchImpl.calls.length, 0);
+});
+
+test('token-verdict degrades gracefully with warnings when every upstream fails', async () => {
+  const dead = () => ({ status: 503, body: { error: 'down' } });
+  const fetchImpl = makeMockFetch({
+    'pocket.network': dead,
+    'solana.publicnode.com': dead,
+    'solana-rpc.publicnode.com': dead,
+    'gateway.tatum.io': dead,
+    'mainnet-beta.solana.com': dead,
+    'api.dexscreener.com': dead,
+    'lite-api.jup.ag': dead
+  });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request('/x402/token-verdict?symbol=JUP', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200, 'partial data must still settle, never 502');
+  const body = await json(res);
+  assert.ok(body.warnings.length >= 3);
+  assert.ok(body.warnings.some((w) => w.startsWith('SOLANA_RPC_UNAVAILABLE')));
+  assert.ok(body.warnings.some((w) => w.startsWith('DEXSCREENER_UNAVAILABLE')));
+  assert.ok(body.warnings.some((w) => w.startsWith('JUPITER_BUY_QUOTE_UNAVAILABLE')));
+  assert.equal(body.metrics.liquidity_usd, null);
+  assert.equal(body.metrics.roundtrip_slippage_bps, null);
+  assert.ok(body.risk_flags.includes('MINT_NOT_FOUND'));
+  assert.ok(body.risk_flags.includes('ROUNDTRIP_QUOTE_UNAVAILABLE'));
+  assert.ok(body.risk_flags.includes('MARKET_DATA_UNAVAILABLE'));
+  // A mint that cannot be read at all is hard-capped at 20 (CRITICAL); the
+  // additive penalties alone would have said 30, which would overstate safety.
+  assert.equal(body.verdict_score, 20);
+  assert.equal(body.verdict, 'CRITICAL');
+  assert.equal(body.symbol, null);
+  // Partial provenance is explicit, not fabricated.
+  assert.ok(body.provenance.sources.some((s) => s.status === 'unavailable'));
+});
+
+test('token-verdict flags active mint+freeze authority and extreme concentration', async () => {
+  const authoritative = () => ({
+      body: {
+        jsonrpc: '2.0',
+        id: 1,
+        result: {
+          value: {
+            owner: CONFIG.tokenProgram,
+            data: {
+              parsed: {
+                info: { mintAuthority: 'Auth111', freezeAuthority: 'Freeze111', supply: '1000000000', decimals: 6, isInitialized: true }
+              }
+            }
+          }
+        }
+      }
+    });
+  const fetchImpl = makeMockFetch({
+    'pocket.network': authoritative,
+    'solana.publicnode.com': authoritative,
+    'solana-rpc.publicnode.com': authoritative,
+    'gateway.tatum.io': authoritative,
+    'mainnet-beta.solana.com': authoritative
+  });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request('/x402/token-verdict?symbol=JUP', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  const body = await json(res);
+  assert.ok(body.risk_flags.includes('MINT_AUTHORITY_ACTIVE'));
+  assert.ok(body.risk_flags.includes('FREEZE_AUTHORITY_ACTIVE'));
+  assert.equal(body.token.mint_authority, 'Auth111');
+  assert.equal(body.token.freeze_authority, 'Freeze111');
+  assert.equal(body.verdict_score, 55);
+  assert.equal(body.verdict, 'CAUTION');
+});
+
+/* ───────────────────────── v1.2 wallet-risk ───────────────────────── */
+
+test('wallet-risk Solana: balances, 25-sig failed rate, activity velocity, HHI, unpriced tokens', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request(`/x402/wallet-risk?address=${SOL_WALLET}`, { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.chain, 'solana');
+  assert.equal(body.address, SOL_WALLET);
+  assert.equal(body.account_type, 'wallet');
+  assert.equal(body.balances.native_symbol, 'SOL');
+  assert.equal(body.balances.native, 0.25);
+  assert.equal(body.balances.token_count, 2);
+  assert.equal(body.balances.non_zero_token_count, 2);
+  assert.equal(body.activity.signatures_sampled, 2);
+  assert.equal(body.activity.failed_transactions, 1);
+  assert.equal(body.activity.failed_tx_rate, 0.5);
+  assert.ok(body.risk_flags.includes('HIGH_FAILED_TX_RATE'));
+  assert.ok(body.risk_flags.includes('DORMANT_OVER_90D'));
+  assert.ok(body.concentration.unpriced_tokens >= 1);
+  assert.ok(body.risk_flags.includes('UNPRICED_TOKENS'));
+  assert.ok(body.risk_score >= 0 && body.risk_score <= 100);
+  assert.ok(['LOW', 'MODERATE', 'ELEVATED', 'HIGH'].includes(body.risk_tier));
+  assert.ok(fetchImpl.calls.some((c) => c.body?.method === 'getTokenAccountsByOwner'));
+  assert.equal(body.payment.amountAtomic, '8000');
+});
+
+test('wallet-risk Base: EOA-vs-contract, nonce tier, 6 canonical ERC-20 balanceOf calls, Blockscout', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request(`/x402/wallet-risk?address=${BASE_WALLET}`, { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.chain, 'base');
+  assert.equal(body.account_type, 'contract');
+  assert.equal(body.balances.native, 0.1);
+  assert.equal(body.balances.native_usd, null, 'native ETH is never priced without a source');
+  assert.equal(body.balances.usdc_usd, 250);
+  assert.equal(body.activity.nonce, 42);
+  assert.equal(body.activity.activity_tier, 'normal');
+  assert.equal(body.concentration.blockscout_tokens, 1);
+  assert.ok(body.risk_flags.includes('CONTRACT_ACCOUNT'));
+  assert.ok(body.warnings.some((w) => w.startsWith('NATIVE_ETH_PRICE_UNAVAILABLE')));
+  const balanceOfCalls = fetchImpl.calls.filter((c) => c.body?.method === 'eth_call' && String(c.body?.params?.[0]?.data).startsWith('0x70a08231'));
+  assert.equal(balanceOfCalls.length, 6);
+  assert.equal(body.payment.amountAtomic, '8000');
+});
+
+test('wallet-risk Base falls back cleanly when Blockscout times out', async () => {
+  const fetchImpl = makeMockFetch({
+    blockscout: () => {
+      throw new Error('aborted');
+    }
+  });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request(`/x402/wallet-risk?address=${BASE_WALLET}`, { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.concentration.blockscout_tokens, null);
+  assert.ok(body.warnings.some((w) => w.startsWith('BLOCKSCOUT_UNAVAILABLE')));
+  assert.equal(body.balances.usdc_usd, 250, 'canonical balances still resolve');
+});
+
+test('wallet-risk bare URL returns 402 and paid call without address returns 400', async () => {
+  const fetchImpl = makeMockFetch();
+  const bare = await handleRequest(request('/x402/wallet-risk'), {}, { fetchImpl });
+  assert.equal(bare.status, 402);
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const paid = await handleRequest(request('/x402/wallet-risk', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(paid.status, 400);
+  assert.match((await json(paid)).error, /required/);
+  assert.ok(!fetchImpl.calls.some((c) => c.url.endsWith('/settle')));
+});
+
+test('wallet-risk rejects malformed addresses and chain mismatches with 400 before charging', async () => {
+  const fetchImpl = makeMockFetch();
+  const cases = [
+    ['/x402/wallet-risk?address=0xdeadbeef', /EVM address/],
+    ['/x402/wallet-risk?address=nope', /base58/],
+    [`/x402/wallet-risk?address=${BASE_WALLET}&chain=solana`, /does not match/],
+    [`/x402/wallet-risk?address=${SOL_WALLET}&chain=base`, /does not match/],
+    [`/x402/wallet-risk?address=${SOL_WALLET}&chain=tron`, /chain must be one of/]
+  ];
+  for (const [path, pattern] of cases) {
+    const res = await handleRequest(request(path), {}, { fetchImpl });
+    assert.equal(res.status, 400, path);
+    assert.match((await json(res)).error, pattern, path);
+  }
+  assert.equal(fetchImpl.calls.length, 0);
+});
+
+test('wallet-risk degrades gracefully with explicit warnings when RPC is fully shed', async () => {
+  const dead = () => ({ status: 429, body: { error: { message: 'Rate limit exceeded' } } });
+  const fetchImpl = makeMockFetch({
+    'pocket.network': dead,
+    'solana.publicnode.com': dead,
+    'solana-rpc.publicnode.com': dead,
+    'gateway.tatum.io': dead,
+    'mainnet-beta.solana.com': dead
+  });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request(`/x402/wallet-risk?address=${SOL_WALLET}`, { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.ok(body.warnings.some((w) => w.startsWith('SOLANA_BALANCE_UNAVAILABLE')));
+  assert.ok(body.warnings.some((w) => w.startsWith('SPL_ACCOUNTS_UNAVAILABLE')));
+  assert.ok(body.risk_flags.includes('BALANCE_UNKNOWN'));
+  assert.ok(body.risk_flags.includes('SPL_ACCOUNTS_UNKNOWN'));
+  assert.equal(body.balances.native, 0);
+  assert.ok(body.risk_score <= 100);
+});
+
+/* ───────────────────────── v1.2 smart-money ───────────────────────── */
+
+test('smart-money token mode Solana: imbalance windows, volume accel, turnover, whale + depth spread', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request('/x402/smart-money?symbol=JUP', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.mode, 'token');
+  assert.equal(body.chain, 'solana');
+  assert.equal(body.address, JUP_MINT);
+  assert.ok(body.momentum_score >= 0 && body.momentum_score <= 100);
+  assert.ok(['ACCUMULATION', 'NEUTRAL', 'DISTRIBUTION', 'THIN_BOOK'].includes(body.whale_pressure));
+  assert.equal(body.metrics.imbalance_1h, Number(((60 - 40) / 100).toFixed(4)));
+  assert.equal(body.metrics.buy_sell_ratio_1h, 1.5);
+  assert.equal(body.metrics.volume_accel_1h, Number(((42000 * 24) / 340000).toFixed(4)));
+  assert.equal(body.metrics.liquidity_turnover, Number((340000 / 1200000).toFixed(4)));
+  assert.equal(body.metrics.depth_small_usd, 1000);
+  assert.equal(body.metrics.depth_large_usd, 10000);
+  assert.ok(body.metrics.depth_small_impact_bps !== null);
+  assert.ok(body.flow_signals.includes('BUY_PRESSURE_1H'));
+  assert.ok(body.top_pairs.length >= 1);
+  assert.equal(body.payment.amountAtomic, '10000');
+});
+
+test('smart-money token mode Base uses only Base pairs and skips Jupiter/Solana RPC', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request(`/x402/smart-money?address=${BASE_AERO}`, { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.mode, 'token');
+  assert.equal(body.chain, 'base');
+  assert.equal(body.symbol, 'AERO');
+  assert.equal(body.metrics.liquidity_usd, 2400000);
+  assert.equal(body.metrics.top10_holder_pct, null);
+  assert.equal(body.metrics.depth_impact_spread_bps, null);
+  assert.ok(body.momentum_score > 50);
+  assert.ok(!fetchImpl.calls.some((c) => c.url.includes('lite-api.jup.ag')));
+  assert.ok(!fetchImpl.calls.some((c) => c.url.includes('pocket.network')));
+});
+
+test('smart-money radar mode ranks boosted tokens and filters < $25k liquidity rugs', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request('/x402/smart-money?limit=5', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.mode, 'radar');
+  assert.equal(body.chain, 'solana');
+  assert.equal(body.filter.min_liquidity_usd, 25000);
+  assert.equal(body.radar.length, 1, 'only JUP passes the liquidity filter');
+  assert.equal(body.radar[0].rank, 1);
+  assert.equal(body.radar[0].symbol, 'JUP');
+  assert.ok(body.radar[0].momentum_score >= 0);
+  assert.ok(fetchImpl.calls.some((c) => c.url.includes('token-boosts/top')));
+});
+
+test('smart-money radar mode on Base filters out the sub-$25k token', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request('/x402/smart-money?chain=base&limit=10', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  const body = await json(res);
+  assert.equal(body.mode, 'radar');
+  assert.equal(body.chain, 'base');
+  assert.equal(body.radar.length, 1);
+  assert.equal(body.radar[0].symbol, 'AERO');
+  assert.ok(!body.radar.some((row) => row.symbol === 'DUST'));
+});
+
+test('smart-money rejects limit out of range and bad chain with 400 before charging', async () => {
+  const fetchImpl = makeMockFetch();
+  for (const [path, pattern] of [
+    ['/x402/smart-money?limit=0', /between 1 and 10/],
+    ['/x402/smart-money?limit=11', /between 1 and 10/],
+    ['/x402/smart-money?limit=2.5', /integer/],
+    ['/x402/smart-money?chain=arbitrum', /chain must be one of/],
+    ['/x402/smart-money?symbol=NOTATOKEN', /Unknown symbol/],
+    ['/x402/smart-money?address=0xzz', /EVM address/]
+  ]) {
+    const res = await handleRequest(request(path), {}, { fetchImpl });
+    assert.equal(res.status, 400, path);
+    assert.match((await json(res)).error, pattern, path);
+  }
+  assert.equal(fetchImpl.calls.length, 0);
+});
+
+test('smart-money degrades gracefully: no boosts and no pairs yields warnings, never a 502', async () => {
+  const dead = () => ({ status: 500, body: { error: 'down' } });
+  const fetchImpl = makeMockFetch({ 'api.dexscreener.com': dead, 'lite-api.jup.ag': dead });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request('/x402/smart-money?limit=3', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.mode, 'radar');
+  assert.deepEqual(body.radar, []);
+  assert.ok(body.warnings.some((w) => w.startsWith('BOOSTS_UNAVAILABLE')));
+});
+
+test('smart-money token mode with dead market data returns nulls plus warnings', async () => {
+  const dead = () => ({ status: 500, body: { error: 'down' } });
+  const fetchImpl = makeMockFetch({
+    'api.dexscreener.com': dead,
+    'lite-api.jup.ag': dead,
+    'pocket.network': dead,
+    'solana.publicnode.com': dead,
+    'solana-rpc.publicnode.com': dead,
+    'gateway.tatum.io': dead,
+    'mainnet-beta.solana.com': dead
+  });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request('/x402/smart-money?symbol=JUP', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.mode, 'token');
+  assert.equal(body.momentum_score, 0);
+  assert.equal(body.metrics.imbalance_1h, null);
+  assert.equal(body.metrics.liquidity_usd, null);
+  assert.equal(body.metrics.depth_impact_spread_bps, null);
+  assert.ok(body.warnings.some((w) => w.startsWith('DEXSCREENER_UNAVAILABLE')));
+  assert.ok(body.warnings.some((w) => w.startsWith('WHALE_CONCENTRATION_UNAVAILABLE')));
+  assert.ok(body.warnings.some((w) => w.startsWith('DEPTH_QUOTE_UNAVAILABLE')));
+});
+
+/* ───────────────────────── v1.2 discovery + MCP + UI ───────────────────────── */
+
+test('all eight paid routes return 402 with dual-chain v2 challenge and Bazaar schema', async () => {
+  const fetchImpl = makeMockFetch();
+  for (const path of PAID_ROUTES) {
+    const res = await handleRequest(request(path), {}, { fetchImpl });
+    assert.equal(res.status, 402, path);
+    const decoded = JSON.parse(base64DecodeUtf8(res.headers.get('PAYMENT-REQUIRED')));
+    assert.equal(decoded.x402Version, 2, path);
+    assert.deepEqual(decoded.accepts.map((a) => a.network), [SOLANA_NETWORK, BASE_NETWORK], path);
+    assert.equal(decoded.accepts[0].extra.feePayer, 'MockFeePayer111111111111111111111111111111');
+    assert.equal(decoded.accepts[1].extra.name, 'USD Coin');
+    assert.equal(decoded.extensions.bazaar.info.output.type, 'json', path);
+    assert.equal(decoded.extensions.bazaar.schema.$schema, 'https://json-schema.org/draft/2020-12/schema', path);
+    assert.ok(decoded.extensions.bazaar.schema.properties.input.properties.queryParams, path);
+    assert.ok(decoded.resource.url.startsWith(BASE), path);
+    assert.ok(decoded.resource.tags.includes('defi'), path);
+  }
+});
+
+test('openapi covers all 8 paid paths with x-payment-info and correct 1.2.0 version', async () => {
+  const spec = await json(await handleRequest(request('/openapi.json'), {}, { fetchImpl: makeMockFetch() }));
+  assert.equal(spec.info.version, '1.2.0');
+  assert.equal(Object.keys(spec.paths).length, 9, '8 paid + /mcp');
+  for (const path of PAID_ROUTES) {
+    const op = spec.paths[path].get;
+    assert.ok(op, path);
+    assert.deepEqual(op.security, [], path);
+    assert.deepEqual(op['x-payment-info'].protocols[0].x402.networks, [SOLANA_NETWORK, BASE_NETWORK], path);
+  }
+  const verdictParams = spec.paths['/x402/token-verdict'].get.parameters.map((p) => p.name);
+  assert.deepEqual(verdictParams, ['address', 'symbol', 'chain']);
+  const walletParams = spec.paths['/x402/wallet-risk'].get.parameters.map((p) => p.name);
+  assert.deepEqual(walletParams, ['address', 'chain']);
+  const smartParams = spec.paths['/x402/smart-money'].get.parameters.map((p) => p.name);
+  assert.deepEqual(smartParams, ['address', 'symbol', 'chain', 'limit']);
+  const chainSchema = spec.paths['/x402/wallet-risk'].get.parameters.find((p) => p.name === 'chain').schema;
+  assert.deepEqual(chainSchema.enum, ['solana', 'base']);
+  assert.equal(spec.paths['/x402/token-verdict'].get['x-payment-info'].price.amount, '0.010000');
+  assert.equal(spec.paths['/x402/wallet-risk'].get['x-payment-info'].price.amount, '0.008000');
+});
+
+test('discovery manifest lists all 8 endpoints, 8 previews and 8 MCP tools', async () => {
+  const body = await json(await handleRequest(request('/.well-known/x402'), {}, { fetchImpl: makeMockFetch() }));
+  assert.equal(body.endpointCount, 8);
+  assert.equal(body.resources.length, 8);
+  assert.equal(body.previews.length, 8);
+  assert.deepEqual(body.mcp.tools, [
+    'perps_hedge',
+    'pmamm_quote',
+    'pq_audit',
+    'swap_route',
+    'token_safety',
+    'token_verdict',
+    'wallet_risk',
+    'smart_money'
+  ]);
+  const ids = body.endpoints.map((e) => e.id);
+  assert.ok(ids.includes('token-verdict'));
+  assert.ok(ids.includes('wallet-risk'));
+  assert.ok(ids.includes('smart-money'));
+  for (const endpoint of body.endpoints) {
+    assert.ok(endpoint.previewUrl.startsWith(`${BASE}/preview/`), endpoint.id);
+    assert.equal(endpoint.accepts.length, 2);
+  }
+  const verdict = body.endpoints.find((e) => e.id === 'token-verdict');
+  assert.equal(verdict.price.amountAtomic, '10000');
+  assert.equal(body.endpoints.find((e) => e.id === 'wallet-risk').price.amountAtomic, '8000');
+});
+
+test('MCP tools/list advertises token_verdict, wallet_risk, smart_money with correct schemas and prices', async () => {
+  const body = await json(await handleRequest(postRequest('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }), {}, { fetchImpl: makeMockFetch() }));
+  const tools = Object.fromEntries(body.result.tools.map((t) => [t.name, t]));
+  assert.equal(body.result.tools.length, 8);
+
+  assert.equal(tools.token_verdict._meta['solquant/x402Url'], `${BASE}/x402/token-verdict`);
+  assert.equal(tools.token_verdict._meta['solquant/previewUrl'], `${BASE}/preview/token-verdict`);
+  assert.equal(tools.token_verdict._meta['solquant/priceAtomic'], '10000');
+  assert.deepEqual(Object.keys(tools.token_verdict.inputSchema.properties), ['address', 'mint', 'symbol', 'chain']);
+
+  assert.equal(tools.wallet_risk._meta['solquant/x402Url'], `${BASE}/x402/wallet-risk`);
+  assert.equal(tools.wallet_risk._meta['solquant/priceAtomic'], '8000');
+  assert.deepEqual(tools.wallet_risk.inputSchema.required, ['address']);
+  assert.deepEqual(tools.wallet_risk.inputSchema.properties.chain.enum, ['solana', 'base']);
+
+  assert.equal(tools.smart_money._meta['solquant/x402Url'], `${BASE}/x402/smart-money`);
+  assert.equal(tools.smart_money._meta['solquant/priceAtomic'], '10000');
+  assert.equal(tools.smart_money.inputSchema.properties.limit.maximum, 10);
+  assert.equal(tools.smart_money.inputSchema.properties.chain.default, 'solana');
+
+  for (const name of ['token_verdict', 'wallet_risk', 'smart_money']) {
+    assert.equal(tools[name]._meta['solquant/accepts'].base.network, BASE_NETWORK);
+    assert.equal(tools[name]._meta['solquant/accepts'].base.payTo, CONFIG.basePayTo);
+    assert.equal(tools[name]._meta['solquant/accepts'].solana.network, SOLANA_NETWORK);
+    assert.equal(tools[name].annotations.readOnlyHint, true);
+    assert.equal(tools[name].inputSchema.type, 'object');
+  }
+});
+
+test('MCP tools/call resolves each new tool to its paid + preview URLs', async () => {
+  for (const [name, route, preview] of [
+    ['token_verdict', 'token-verdict', 'token-verdict'],
+    ['wallet_risk', 'wallet-risk', 'wallet-risk'],
+    ['smart_money', 'smart-money', 'smart-money']
+  ]) {
+    const res = await handleRequest(postRequest('/mcp', { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name } }), {}, { fetchImpl: makeMockFetch() });
+    const payload = JSON.parse((await json(res)).result.content[0].text);
+    assert.equal(payload.paid.url, `${BASE}/x402/${route}`);
+    assert.equal(payload.freePreview.url, `${BASE}/preview/${preview}`);
+    assert.match(payload.paid.howTo, /PAYMENT-SIGNATURE/);
+  }
+});
+
+test('landing page, llms.txt and health surface all 8 endpoints and both chains', async () => {
+  const fetchImpl = makeMockFetch();
+  const html = await (await handleRequest(request('/'), {}, { fetchImpl })).text();
+  for (const path of PAID_ROUTES) assert.ok(html.includes(path), path);
+  for (const preview of ['/preview/token-verdict', '/preview/wallet-risk', '/preview/smart-money']) {
+    assert.ok(html.includes(preview), preview);
+  }
+  assert.ok(html.includes('$0.008'));
+  assert.ok(html.includes('Eight production endpoints'));
+
+  const llms = await (await handleRequest(request('/llms.txt'), {}, { fetchImpl })).text();
+  assert.match(llms, /## Paid endpoints \(8\)/);
+  for (const path of PAID_ROUTES) assert.ok(llms.includes(path), path);
+  for (const tool of ['token_verdict', 'wallet_risk', 'smart_money']) assert.ok(llms.includes(tool), tool);
+
+  const health = await json(await handleRequest(request('/api/health'), {}, { fetchImpl }));
+  assert.equal(health.version, '1.2.0');
+  assert.equal(health.endpoints, 8);
+  assert.equal(health.previews, 8);
+});
+
+test('the three new previews are free, marked preview:true and never call the facilitator', async () => {
+  const fetchImpl = makeMockFetch();
+  for (const [path, key] of [
+    ['/preview/token-verdict', 'verdict'],
+    ['/preview/wallet-risk', 'risk_tier'],
+    ['/preview/smart-money', 'momentum_score']
+  ]) {
+    const res = await handleRequest(request(path), {}, { fetchImpl });
+    assert.equal(res.status, 200, path);
+    const body = await json(res);
+    assert.equal(body.preview, true, path);
+    assert.ok(key in body, `${path} -> ${key}`);
+    assert.ok(!fetchImpl.calls.some((c) => c.url.endsWith('/verify') || c.url.endsWith('/settle')), path);
+  }
+});
+
+test('previews honour explicit query overrides and reject malformed values with 400', async () => {
+  const fetchImpl = makeMockFetch();
+  const ok = await handleRequest(request(`/preview/wallet-risk?address=${BASE_WALLET}`), {}, { fetchImpl });
+  assert.equal(ok.status, 200);
+  assert.equal((await json(ok)).chain, 'base');
+  const bad = await handleRequest(request('/preview/token-verdict?symbol=NOPE'), {}, { fetchImpl });
+  assert.equal(bad.status, 400);
+  assert.match((await json(bad)).error, /Unknown symbol/);
+});
+
+test('bundled worker v1.2 contains the new routes, tools and stays Web-standard only', async () => {
+  const code = await readFile(resolve(root, 'dist/worker.mjs'), 'utf8');
+  for (const needle of ['/x402/token-verdict', '/x402/wallet-risk', '/x402/smart-money', 'token_verdict', 'wallet_risk', 'smart_money', 'eth_call', 'getTokenLargestAccounts']) {
+    assert.ok(code.includes(needle), needle);
+  }
+  assert.ok(!/from\s+['"]node:/.test(code));
+  assert.ok(!/\brequire\s*\(/.test(code));
+  assert.ok(!/\bimport\s*\(\s*['"]/.test(code.replace(/\/\*[\s\S]*?\*\//g, '')));
+  assert.ok(!/\bBuffer\b/.test(code.replace(/\/\*[\s\S]*?\*\//g, '')), 'no Node Buffer in the Worker bundle');
+});
+
+test('new modules never invent numbers: ABI helpers decode real payloads or return null', async () => {
+  const { cdDecodeString, cdDecodeUint, cdDetectChain, cdResolveSymbol } = await import('../src/lib/chain-data.mjs');
+  const slot = (v) => v.toString(16).padStart(64, '0');
+  assert.equal(cdDecodeUint('0x' + slot(255)), 255n);
+  assert.equal(cdDecodeUint('0x'), null);
+  assert.equal(cdDecodeUint('nonsense'), null);
+  assert.equal(cdDecodeString('0x' + slot(32) + slot(4) + Buffer.from('AERO').toString('hex').padEnd(64, '0')), 'AERO');
+  assert.equal(cdDecodeString('0x' + Buffer.from('WETH').toString('hex').padEnd(64, '0')), 'WETH');
+  assert.equal(cdDecodeString('0x1234'), null);
+  assert.equal(cdDetectChain('0x' + 'a'.repeat(40)), 'base');
+  assert.equal(cdDetectChain(JUP_MINT), 'solana');
+  assert.equal(cdDetectChain('nope'), null);
+  assert.deepEqual(cdResolveSymbol('aero', 'base'), { chain: 'base', address: BASE_AERO, symbol: 'AERO' });
+  assert.equal(cdResolveSymbol('NOPE'), null);
+});
+
+test('wallet-risk Solana prices at most 8 non-zero mints in a single batched DexScreener call', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(request(`/x402/wallet-risk?address=${SOL_WALLET}`, { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const dexCalls = fetchImpl.calls.filter((c) => c.url.includes('api.dexscreener.com'));
+  assert.equal(dexCalls.length, 1, 'exactly one batched lookup');
+  const lookup = decodeURIComponent(dexCalls[0].url.split('/tokens/')[1] || '');
+  const requested = lookup.split(',').filter(Boolean);
+  // 2 non-zero SPL mints + wrapped SOL (the native balance) in one call.
+  assert.equal(requested.length, 3, 'USDC + BONK + wrapped SOL are batched together');
+  assert.equal(dexCalls[0].url.includes('/latest/dex/tokens/'), true);
+});
+
+test('wallet-risk Solana labels each holding with its price source (no silent fallback)', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const body = await json(await handleRequest(request(`/x402/wallet-risk?address=${SOL_WALLET}`, { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl }));
+  const usdc = body.holdings.find((h) => h.mint === CONFIG.asset);
+  const bonk = body.holdings.find((h) => h.mint === 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263');
+  assert.equal(usdc.price_source, 'fallback-spot');
+  assert.equal(usdc.usd, 4);
+  assert.equal(bonk.price_source, 'unpriced');
+  assert.equal(bonk.usd, null, 'an unpriced token is null, never zero or a guess');
+});
+
+test('smart-money radar respects limit and never exceeds it', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  for (const limit of [1, 3, 10]) {
+    const body = await json(await handleRequest(request(`/x402/smart-money?limit=${limit}`, { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl }));
+    assert.equal(body.limit, limit);
+    assert.ok(body.radar.length <= limit);
+  }
+});
+
+test('token-verdict Base with no code returns CONTRACT_NOT_VERIFIED and a low score', async () => {
+  const fetchImpl = makeMockFetch({
+    'mainnet.base.org': () => ({ body: { jsonrpc: '2.0', id: 1, result: '0x' } })
+  });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const body = await json(await handleRequest(request(`/x402/token-verdict?address=${BASE_AERO}`, { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl }));
+  assert.equal(body.chain, 'base');
+  assert.ok(body.risk_flags.includes('CONTRACT_NOT_VERIFIED'));
+  assert.equal(body.metrics.contract_verified_code, false);
+  assert.ok(body.verdict_score <= 55);
+});
+
+test('verdict thresholds map deterministically to PASS/CAUTION/HIGH_RISK/CRITICAL', async () => {
+  const { scoreTokenVerdict } = await import('../src/lib/token-verdict.mjs');
+  const clean = { chain: 'base', contract: { hasCode: true, symbol: 'X', decimals: 18 }, dex: { liquidityUsd: 5_000_000, ageHours: 1000, buySellRatio24h: 1 }, dexStatus: 'live', supply: 1 };
+  assert.equal(scoreTokenVerdict(clean).verdict, 'PASS');
+  // $20k liquidity hits only the <$50k branch (-15) => 85, still PASS.
+  const thin = { ...clean, dex: { liquidityUsd: 20_000, ageHours: 1000, buySellRatio24h: 1 } };
+  assert.equal(scoreTokenVerdict(thin).verdictScore, 85);
+  // Adding sub-24h age (-10) and sell pressure (-5) crosses into CAUTION.
+  const thinner = { ...clean, dex: { liquidityUsd: 20_000, ageHours: 2, buySellRatio24h: 0.4 } };
+  assert.equal(scoreTokenVerdict(thinner).verdictScore, 70);
+  assert.equal(scoreTokenVerdict(thinner).verdict, 'CAUTION');
+  const noPair = { ...clean, dex: null, dexStatus: 'no-pair', supply: 0 };
+  assert.equal(scoreTokenVerdict(noPair).verdict, 'HIGH_RISK');
+  const honeypot = {
+    chain: 'solana',
+    mintInfo: { exists: true, mintAuthority: 'A', freezeAuthority: 'F', isInitialized: true },
+    dex: { liquidityUsd: 5_000, ageHours: 2, buySellRatio24h: 0.3 },
+    dexStatus: 'live',
+    roundTrip: { available: true, sellable: false },
+    top10Pct: 95,
+    supply: 1000
+  };
+  const scored = scoreTokenVerdict(honeypot);
+  assert.equal(scored.verdict, 'CRITICAL');
+  assert.equal(scored.verdictScore, 0);
+  assert.ok(scored.flags.includes('UNSELLABLE_HONEYPOT'));
+});
+
+test('wallet-risk HHI helper is normalized and ignores non-positive values', async () => {
+  const { hhi } = await import('../src/lib/wallet-risk.mjs');
+  assert.equal(hhi([100]), 1);
+  assert.equal(hhi([50, 50]), 0.5);
+  assert.equal(hhi([1, 1, 1, 1]), 0.25);
+  assert.equal(hhi([0, 0]), 0);
+  assert.equal(hhi([-5, 10]), 1);
+});
+
+test('smart-money flow helpers match the documented formulas', async () => {
+  const { flowImbalance, volumeAcceleration, liquidityTurnover, whalePressure } = await import('../src/lib/smart-money.mjs');
+  assert.equal(flowImbalance({ buys: 75, sells: 25 }), 0.5);
+  assert.equal(flowImbalance({ buys: 0, sells: 0 }), null);
+  assert.equal(volumeAcceleration({ h1: 100, h24: 2400 }), 1);
+  assert.equal(volumeAcceleration({ h1: 0, h24: 0 }), 0);
+  assert.equal(volumeAcceleration({ h1: 10, h24: null }), null, 'missing h24 is unknown, never a guessed 240x');
+  assert.equal(volumeAcceleration({ h1: 100, h24: 0 }), 2400);
+  assert.equal(volumeAcceleration({ h1: null, h24: 5 }), null);
+  assert.equal(liquidityTurnover({ h24: 1000 }, 0), 1000);
+  assert.equal(liquidityTurnover({ h24: null }, 1000), null);
+  assert.equal(liquidityTurnover({ h24: 500 }, 1000), 0.5);
+  assert.equal(whalePressure({ top10Pct: 95 }), 'THIN_BOOK');
+  assert.equal(whalePressure({ top10Pct: 40, imbalance24h: 0.3 }), 'ACCUMULATION');
+  assert.equal(whalePressure({ top10Pct: 40, imbalance24h: -0.3 }), 'DISTRIBUTION');
+  assert.equal(whalePressure({ top10Pct: 40, imbalance24h: 0 }), 'NEUTRAL');
 });

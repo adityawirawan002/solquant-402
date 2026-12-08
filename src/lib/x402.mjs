@@ -9,7 +9,7 @@
 
 export const CONFIG = Object.freeze({
   service: 'solquant-402',
-  version: '1.1.0',
+  version: '1.2.0',
   name: 'SOLQUANT-402',
   publicBaseUrl: 'https://x402.monis.dpdns.org',
   // Solana Mainnet USDC (v2 CAIP-2 + v1 legacy identifier)

@@ -8,12 +8,19 @@ import { computePmammQuote } from './pmamm.mjs';
 import { auditAddress, isValidBase58Address, pqOverheadTable } from './solana-intel.mjs';
 import { ASSETS, computePerpsHedge, computeSwapRoute } from './market.mjs';
 import { computeTokenSafety, DEFAULT_TOKEN_SAFETY_MINT, isValidMintAddress } from './token-safety.mjs';
+import { computeTokenVerdict, resolveTokenVerdictTarget } from './token-verdict.mjs';
+import { computeWalletRisk, resolveWalletRiskTarget } from './wallet-risk.mjs';
+import { MAX_RADAR_LIMIT, computeSmartMoney, resolveSmartMoneyTarget } from './smart-money.mjs';
 
 export class QueryError extends Error {
-  constructor(message, field) {
+  constructor(message, field, options = {}) {
     super(message);
     this.name = 'QueryError';
     this.field = field;
+    // `missing` distinguishes "the caller supplied nothing" (a bare discovery
+    // probe, which must still receive the 402 challenge) from "the caller
+    // supplied something malformed" (always 400, before any payment work).
+    this.missing = options.missing === true;
   }
 }
 
@@ -76,6 +83,56 @@ export function parseTokenSafetyQuery(sp) {
     throw new QueryError('?mint must be a base58 Solana SPL mint (32-44 chars, 32 decoded bytes)', 'mint');
   }
   return { mint };
+}
+
+function readOptionalChain(sp) {
+  const raw = sp.get('chain');
+  if (raw === null || raw === '') return null;
+  const value = String(raw).trim().toLowerCase();
+  if (value !== 'solana' && value !== 'base') {
+    throw new QueryError('?chain must be one of: solana, base', 'chain');
+  }
+  return value;
+}
+
+function firstParam(sp, names) {
+  for (const name of names) {
+    const raw = sp.get(name);
+    if (raw !== null && raw !== '') return String(raw).trim();
+  }
+  return null;
+}
+
+export function parseTokenVerdictQuery(sp, defaults = null) {
+  const target = resolveTokenVerdictTarget({
+    address: firstParam(sp, ['address']) ?? defaults?.address ?? null,
+    mint: firstParam(sp, ['mint']) ?? defaults?.mint ?? null,
+    symbol: firstParam(sp, ['symbol']) ?? defaults?.symbol ?? null,
+    chain: readOptionalChain(sp) ?? defaults?.chain ?? null
+  });
+  if (target.error) throw new QueryError(target.error, target.field, { missing: target.missing });
+  return target;
+}
+
+export function parseWalletRiskQuery(sp, defaults = null) {
+  const target = resolveWalletRiskTarget({
+    address: firstParam(sp, ['address']) ?? defaults?.address ?? null,
+    chain: readOptionalChain(sp) ?? defaults?.chain ?? null
+  });
+  if (target.error) throw new QueryError(target.error, target.field, { missing: target.missing });
+  return target;
+}
+
+export function parseSmartMoneyQuery(sp, defaults = null) {
+  const target = resolveSmartMoneyTarget({
+    address: firstParam(sp, ['address']) ?? defaults?.address ?? null,
+    mint: firstParam(sp, ['mint']) ?? defaults?.mint ?? null,
+    symbol: firstParam(sp, ['symbol']) ?? defaults?.symbol ?? null,
+    chain: readOptionalChain(sp) ?? defaults?.chain ?? null,
+    limit: readNumber(sp, 'limit', defaults?.limit ?? 5, { min: 1, max: MAX_RADAR_LIMIT, integer: true })
+  });
+  if (target.error) throw new QueryError(target.error, target.field, { missing: target.missing });
+  return target;
 }
 
 export function parseSwapQuery(sp) {
@@ -152,6 +209,54 @@ const TOKEN_SAFETY_EXAMPLE = {
   riskScore: 10,
   verdict: 'SAFE',
   flags: []
+};
+
+const TOKEN_VERDICT_EXAMPLE = {
+  chain: 'solana',
+  address: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
+  symbol: 'JUP',
+  verdict_score: 88,
+  verdict: 'PASS',
+  risk_flags: [],
+  metrics: {
+    liquidity_usd: 1200000,
+    volume_24h_usd: 340000,
+    fdv_usd: 90000000,
+    pair_age_hours: 21000,
+    buy_sell_ratio_24h: 1.04,
+    top10_holder_pct: 31.4,
+    contract_verified_code: null,
+    roundtrip_slippage_bps: 2.36
+  },
+  provenance: { sources: [{ source: 'solana-rpc:getAccountInfo', status: 'live' }], fetched_at: '2026-12-08T00:00:00.000Z' },
+  warnings: [],
+  disclaimer: 'Deterministic on-chain telemetry and structural risk scoring; not investment advice.'
+};
+
+const WALLET_RISK_EXAMPLE = {
+  chain: 'solana',
+  address: 'AWLoj1kvKdq5BGWVa4BVhUyyp7RUpwYDBS6sfUdHa8DA',
+  account_type: 'wallet',
+  balances: { native_symbol: 'SOL', native: 0.015790256, native_usd: 2.37, token_count: 1, non_zero_token_count: 1, usd_total_priced: 6.37 },
+  risk_score: 26,
+  risk_tier: 'MODERATE',
+  risk_flags: ['ACTIVE_LAST_24H'],
+  provenance: { sources: [{ source: 'solana-rpc:getBalance', status: 'live' }], fetched_at: '2026-12-08T00:00:00.000Z' },
+  warnings: []
+};
+
+const SMART_MONEY_EXAMPLE = {
+  mode: 'token',
+  chain: 'solana',
+  address: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
+  symbol: 'JUP',
+  momentum_score: 62,
+  whale_pressure: 'ACCUMULATION',
+  flow_signals: ['BUY_PRESSURE_1H', 'VOLUME_ACCELERATION'],
+  metrics: { imbalance_1h: 0.21, volume_accel_1h: 1.42, liquidity_turnover: 0.28, depth_impact_spread_bps: 12.4 },
+  top_pairs: [],
+  provenance: { sources: [{ source: 'dexscreener', status: 'live' }], fetched_at: '2026-12-08T00:00:00.000Z' },
+  warnings: []
 };
 
 export const ROUTES = Object.freeze({
@@ -245,6 +350,60 @@ export const ROUTES = Object.freeze({
       mint: `base58 Solana SPL mint (default JUP ${DEFAULT_TOKEN_SAFETY_MINT})`
     },
     bazaar: { queryParams: { mint: DEFAULT_TOKEN_SAFETY_MINT } }
+  },
+  '/x402/token-verdict': {
+    id: 'token-verdict',
+    method: 'GET',
+    path: '/x402/token-verdict',
+    title: 'Token Verdict',
+    description: 'Dual-chain token verdict: Solana mint/freeze authority, top-10 concentration and Jupiter $100 round trip, or Base ERC-20 code/decimals/supply plus DexScreener telemetry, scored deterministically 0-100 as PASS/CAUTION/HIGH_RISK/CRITICAL with explicit provenance and warnings.',
+    priceAtomic: 10000,
+    priceUsd: '$0.01',
+    parseQuery: parseTokenVerdictQuery,
+    handler: (params, ctx) => computeTokenVerdict(params, ctx),
+    outputExample: TOKEN_VERDICT_EXAMPLE,
+    query: {
+      address: 'base58 Solana mint or 0x EVM token (or ?mint alias)',
+      symbol: 'SOL|JUP|BONK|WIF|USDC|WETH|AERO|VIRTUAL|DEGEN (alternative to address)',
+      chain: 'solana|base (auto-detected from address, default from symbol)'
+    },
+    bazaar: { queryParams: { address: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', symbol: 'JUP', chain: 'solana' } }
+  },
+  '/x402/wallet-risk': {
+    id: 'wallet-risk',
+    method: 'GET',
+    path: '/x402/wallet-risk',
+    title: 'Wallet Risk',
+    description: 'Dual-chain wallet exposure: Solana SOL/SPL balances, 25-signature failed-tx rate, activity velocity and HHI concentration, or Base ETH/nonce/EOA-vs-contract plus six canonical ERC-20 balances and an optional Blockscout token list. Deterministic 0-100 risk score with LOW/MODERATE/ELEVATED/HIGH tier, provenance and warnings.',
+    priceAtomic: 8000,
+    priceUsd: '$0.008',
+    parseQuery: parseWalletRiskQuery,
+    handler: (params, ctx) => computeWalletRisk(params, ctx),
+    outputExample: WALLET_RISK_EXAMPLE,
+    query: {
+      address: 'base58 Solana wallet or 0x EVM address (required)',
+      chain: 'solana|base (auto-detected; optional cross-check)'
+    },
+    bazaar: { queryParams: { address: 'AWLoj1kvKdq5BGWVa4BVhUyyp7RUpwYDBS6sfUdHa8DA', chain: 'solana' } }
+  },
+  '/x402/smart-money': {
+    id: 'smart-money',
+    method: 'GET',
+    path: '/x402/smart-money',
+    title: 'Smart Money',
+    description: 'Orderflow momentum and whale pressure: token mode scores 5m/1h/6h/24h buy-vs-sell imbalance, volume acceleration, liquidity turnover, Solana whale concentration and Jupiter $1k-vs-$10k depth spread; radar mode ranks DexScreener boosted tokens by flow-adjusted momentum with a $25k liquidity rug filter.',
+    priceAtomic: 10000,
+    priceUsd: '$0.01',
+    parseQuery: parseSmartMoneyQuery,
+    handler: (params, ctx) => computeSmartMoney(params, ctx),
+    outputExample: SMART_MONEY_EXAMPLE,
+    query: {
+      address: 'base58 Solana mint or 0x EVM token (optional; omit for radar)',
+      symbol: 'SOL|JUP|BONK|WIF|USDC|WETH|AERO|VIRTUAL|DEGEN (optional)',
+      chain: 'solana|base (default solana)',
+      limit: 'radar size 1..10 (default 5)'
+    },
+    bazaar: { queryParams: { address: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', symbol: 'JUP', chain: 'solana', limit: '5' } }
   }
 });
 
@@ -270,6 +429,18 @@ export const PREVIEWS = Object.freeze({
   '/preview/token-safety': {
     route: ROUTES['/x402/token-safety'],
     params: { mint: DEFAULT_TOKEN_SAFETY_MINT, preview: true }
+  },
+  '/preview/token-verdict': {
+    route: ROUTES['/x402/token-verdict'],
+    params: { symbol: 'JUP', preview: true }
+  },
+  '/preview/wallet-risk': {
+    route: ROUTES['/x402/wallet-risk'],
+    params: { address: CONFIG.payTo, preview: true }
+  },
+  '/preview/smart-money': {
+    route: ROUTES['/x402/smart-money'],
+    params: { symbol: 'JUP', preview: true }
   }
 });
 

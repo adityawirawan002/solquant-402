@@ -1,9 +1,9 @@
 {
   "name": "solquant-402",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
-  "description": "SOLQUANT-402 — x402 v2 + v1 Solana Mainnet USDC pay-per-call quantitative intelligence API gateway on Cloudflare Workers.",
+  "description": "SOLQUANT-402 \u2014 dual-chain x402 v2 + v1 USDC pay-per-call quantitative intelligence API (token verdicts, wallet risk, smart-money orderflow) on Cloudflare Workers.",
   "license": "MIT",
   "engines": {
     "node": ">=20"

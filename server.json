@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.adityawirawan002/solquant-402",
   "title": "SOLQUANT-402",
-  "description": "Pay-per-call Solana quant intel over x402: perps hedge, pm-AMM, PQ audit, swap, token safety.",
-  "version": "1.1.0",
+  "description": "Pay-per-call dual-chain quant intel over x402: perps hedge, pm-AMM, PQ audit, swap, token safety, token verdict, wallet risk, smart money.",
+  "version": "1.2.0",
   "websiteUrl": "https://x402.monis.dpdns.org",
   "repository": {
     "url": "https://github.com/adityawirawan002/solquant-402",

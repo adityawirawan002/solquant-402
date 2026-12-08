@@ -56,7 +56,7 @@ export async function handleRequest(request, env = {}, options = {}) {
           transport: 'http',
           protocolVersion: '2025-03-26',
           method: 'POST',
-          tools: ['perps_hedge', 'pmamm_quote', 'pq_audit', 'swap_route', 'token_safety'],
+          tools: ['perps_hedge', 'pmamm_quote', 'pq_audit', 'swap_route', 'token_safety', 'token_verdict', 'wallet_risk', 'smart_money'],
           example: { jsonrpc: '2.0', id: 1, method: 'tools/list' }
         },
         200,
@@ -83,17 +83,24 @@ export async function handleRequest(request, env = {}, options = {}) {
 
   const paidRoute = ROUTES[path];
   if (paidRoute) {
+    const absoluteUrl = absolute(url, path + (url.search || ''), env);
     // Validate query BEFORE touching payment so bad input never costs USDC.
     let params;
     try {
       params = paidRoute.parseQuery(url.searchParams);
     } catch (error) {
+      // A bare discovery probe (no params, no payment header) still gets the
+      // 402 challenge so Bazaar/x402scan indexers can price the route. Only a
+      // malformed value, or a paid call with missing input, is a 400.
+      const hasPayment = Boolean(request.headers.get('PAYMENT-SIGNATURE') || request.headers.get('X-PAYMENT'));
+      if (error?.missing === true && !hasPayment) {
+        return handlePaidRequest(request, paidRoute, absoluteUrl, env, { ...options, fetchImpl });
+      }
       return jsonResponse(
         { ok: false, error: error?.message || 'Invalid query parameters', field: error?.field || null },
         400
       );
     }
-    const absoluteUrl = absolute(url, path + (url.search || ''), env);
     return handlePaidRequest(request, paidRoute, absoluteUrl, env, { ...options, fetchImpl, params });
   }
 
@@ -104,7 +111,7 @@ export async function handleRequest(request, env = {}, options = {}) {
     // input with 400 exactly like the paid route.
     let previewParams;
     try {
-      previewParams = { ...preview.params, ...preview.route.parseQuery(url.searchParams), preview: true };
+      previewParams = { ...preview.params, ...preview.route.parseQuery(url.searchParams, preview.params), preview: true };
     } catch (error) {
       return jsonResponse(
         { ok: false, preview: true, error: error?.message || 'Invalid query parameters', field: error?.field || null },
@@ -203,8 +210,8 @@ export async function handleRequest(request, env = {}, options = {}) {
         facilitator: CONFIG.facilitator,
         feePayer: fee.feePayer,
         feePayerSource: fee.source,
-        endpoints: 5,
-        previews: 5,
+        endpoints: 8,
+        previews: 8,
         mcp: '/mcp',
         uptimeCheck: new Date().toISOString()
       },
@@ -218,7 +225,7 @@ export async function handleRequest(request, env = {}, options = {}) {
       ok: false,
       error: 'Not found',
       service: 'solquant-402',
-      try: ['/', '/.well-known/x402', '/llms.txt', '/openapi.json', '/api/health', '/mcp', '/preview/pmamm', '/preview/pq-audit', '/preview/perps-hedge', '/preview/swap-route', '/preview/token-safety']
+      try: ['/', '/.well-known/x402', '/llms.txt', '/openapi.json', '/api/health', '/mcp', '/preview/pmamm', '/preview/pq-audit', '/preview/perps-hedge', '/preview/swap-route', '/preview/token-safety', '/preview/token-verdict', '/preview/wallet-risk', '/preview/smart-money']
     },
     404
   );

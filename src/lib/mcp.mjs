@@ -1,9 +1,9 @@
 /**
  * MCP 2025-03-26 JSON-RPC 2.0 discovery endpoint for POST /mcp.
  *
- * This is a stateless discovery surface: it advertises the five SOLQUANT-402
- * tools and their exact x402 URLs, prices and input schemas, and explains how
- * to call them. It never proxies a paid call, so it needs no session state and
+ * This is a stateless discovery surface: it advertises every SOLQUANT-402
+ * tool with its exact x402 URL, price and input schema, and explains how to
+ * call it. It never proxies a paid call, so it needs no session state and
  * no extra dependencies.
  */
 
@@ -18,7 +18,10 @@ const MCP_PREVIEW_BY_ROUTE = Object.freeze({
   'pmamm-quote': '/preview/pmamm',
   'pq-audit': '/preview/pq-audit',
   'swap-route': '/preview/swap-route',
-  'token-safety': '/preview/token-safety'
+  'token-safety': '/preview/token-safety',
+  'token-verdict': '/preview/token-verdict',
+  'wallet-risk': '/preview/wallet-risk',
+  'smart-money': '/preview/smart-money'
 });
 
 const TOOL_SCHEMAS = Object.freeze({
@@ -74,6 +77,51 @@ const TOOL_SCHEMAS = Object.freeze({
       }
     },
     additionalProperties: false
+  },
+  token_verdict: {
+    type: 'object',
+    properties: {
+      address: {
+        type: 'string',
+        description: 'Base58 Solana mint or 0x EVM token address; omit when using symbol'
+      },
+      mint: { type: 'string', description: 'Alias for address' },
+      symbol: {
+        type: 'string',
+        description: 'Ticker alternative: SOL, JUP, BONK, WIF, USDC, WETH, AERO, VIRTUAL, DEGEN'
+      },
+      chain: { type: 'string', enum: ['solana', 'base'], description: 'Optional; auto-detected from address' }
+    },
+    additionalProperties: false
+  },
+  wallet_risk: {
+    type: 'object',
+    properties: {
+      address: {
+        type: 'string',
+        description: 'Base58 Solana wallet or 0x EVM address (required)'
+      },
+      chain: { type: 'string', enum: ['solana', 'base'], description: 'Optional; auto-detected from address' }
+    },
+    required: ['address'],
+    additionalProperties: false
+  },
+  smart_money: {
+    type: 'object',
+    properties: {
+      address: {
+        type: 'string',
+        description: 'Base58 Solana mint or 0x EVM token address; omit for radar discovery mode'
+      },
+      mint: { type: 'string', description: 'Alias for address' },
+      symbol: {
+        type: 'string',
+        description: 'Ticker alternative: SOL, JUP, BONK, WIF, USDC, WETH, AERO, VIRTUAL, DEGEN'
+      },
+      chain: { type: 'string', enum: ['solana', 'base'], default: 'solana' },
+      limit: { type: 'integer', minimum: 1, maximum: 10, default: 5, description: 'Radar size' }
+    },
+    additionalProperties: false
   }
 });
 
@@ -82,7 +130,10 @@ const TOOL_NAMES = Object.freeze({
   'pmamm-quote': 'pmamm_quote',
   'pq-audit': 'pq_audit',
   'swap-route': 'swap_route',
-  'token-safety': 'token_safety'
+  'token-safety': 'token_safety',
+  'token-verdict': 'token_verdict',
+  'wallet-risk': 'wallet_risk',
+  'smart-money': 'smart_money'
 });
 
 export const MCP_TOOLS = Object.freeze(
@@ -185,7 +236,7 @@ export function handleMcpMessage(message) {
       capabilities: { tools: { listChanged: false }, logging: {} },
       serverInfo: MCP_SERVER_INFO,
       instructions:
-        'SOLQUANT-402 advertises five read-only x402 tools. Use tools/list for schemas, then call each tool over HTTP with an x402 USDC payment on Base Mainnet (eip155:8453) or Solana Mainnet.'
+        'SOLQUANT-402 advertises eight read-only x402 tools. Use tools/list for schemas, then call each tool over HTTP with an x402 USDC payment on Base Mainnet (eip155:8453) or Solana Mainnet.'
     });
   }
 
