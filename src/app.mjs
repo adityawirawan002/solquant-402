@@ -140,6 +140,12 @@ export async function handleRequest(request, env = {}, options = {}) {
     });
   }
 
+  if (path === '/.well-known/x402list.txt') {
+    return textResponse('x402list-verify-aZYhgbMoqigSJy_7-qIpEFgs47WXDMIjuIp45WIh_70\n', 200, 'text/plain; charset=utf-8', {
+      'Cache-Control': 'public, max-age=60'
+    });
+  }
+
   if (path === '/.well-known/x402') {
     const fee = await getFeePayer(fetchImpl);
     return jsonResponse(buildDiscoveryManifest(publicUrl(url, env), fee.feePayer), 200, {
