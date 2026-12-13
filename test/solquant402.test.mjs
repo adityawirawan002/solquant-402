@@ -18,6 +18,7 @@ import { isValidMintAddress, scoreTokenSafety } from '../src/lib/token-safety.mj
 import { extractWebPage, htmlToMarkdown, validatePublicHttpUrl } from '../src/lib/web-extract.mjs';
 import { computeMarketSignals } from '../src/lib/polymarket-intel.mjs';
 import { computeCommitCadence, computeMaintenanceScore, isValidRepoSlug } from '../src/lib/github-intel.mjs';
+import { swapTerminalUrlFor } from '../src/lib/routes.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -1264,6 +1265,61 @@ test('bundled worker contains token-safety + MCP and still has no node builtins'
   assert.ok(code.includes(CONFIG.basePayTo));
   assert.ok(!/from\s+['"]node:/.test(code));
   assert.ok(!/\brequire\s*\(/.test(code));
+});
+
+/* ─────────────────── moni-swap referral deep links ─────────────────── */
+
+test('Solana token endpoints expose the moni-swap referral deep link', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const expected = (mint) => `https://swap.monis.dpdns.org/token/${mint}`;
+  const SOL_MINT = 'So11111111111111111111111111111111111111112';
+
+  const safety = await json(
+    await handleRequest(request(`/x402/token-safety?mint=${JUP_MINT}`, { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl })
+  );
+  assert.equal(safety.swapTerminalUrl, expected(JUP_MINT));
+
+  const safetyPreview = await json(await handleRequest(request('/preview/token-safety'), {}, { fetchImpl }));
+  assert.equal(safetyPreview.swapTerminalUrl, expected(JUP_MINT));
+
+  const swap = await json(
+    await handleRequest(request('/x402/swap-route?output=SOL&amountUsd=1000', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl })
+  );
+  assert.equal(swap.output.symbol, 'SOL');
+  assert.equal(swap.swapTerminalUrl, expected(SOL_MINT));
+
+  const verdict = await json(
+    await handleRequest(request('/x402/token-verdict?symbol=JUP', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl })
+  );
+  assert.equal(verdict.chain, 'solana');
+  assert.equal(verdict.swapTerminalUrl, expected(JUP_MINT));
+
+  const verdictPreview = await json(
+    await handleRequest(request('/preview/token-verdict?symbol=JUP'), {}, { fetchImpl })
+  );
+  assert.equal(verdictPreview.swapTerminalUrl, expected(JUP_MINT));
+});
+
+test('Base token-verdict responses do not carry a Solana swap link', async () => {
+  const fetchImpl = makeMockFetch();
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const body = await json(
+    await handleRequest(request(`/x402/token-verdict?address=${BASE_AERO}`, { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl })
+  );
+  assert.equal(body.chain, 'base');
+  assert.equal(body.swapTerminalUrl, undefined);
+  assert.ok(!JSON.stringify(body).includes('swap.monis.dpdns.org'));
+});
+
+test('swapTerminalUrlFor only accepts a real 32-byte base58 Solana mint', () => {
+  assert.equal(swapTerminalUrlFor(JUP_MINT), `https://swap.monis.dpdns.org/token/${JUP_MINT}`);
+  assert.equal(swapTerminalUrlFor(CONFIG.asset), `https://swap.monis.dpdns.org/token/${CONFIG.asset}`);
+  assert.equal(swapTerminalUrlFor('not-a-mint'), null);
+  assert.equal(swapTerminalUrlFor('0OIl'.repeat(10)), null);
+  assert.equal(swapTerminalUrlFor(BASE_AERO), null);
+  assert.equal(swapTerminalUrlFor(''), null);
+  assert.equal(swapTerminalUrlFor(null), null);
 });
 
 /* ───────────────────────── v1.2 token-verdict ───────────────────────── */

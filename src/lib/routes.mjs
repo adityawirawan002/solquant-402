@@ -20,6 +20,23 @@ import {
 } from './polymarket-intel.mjs';
 import { computeGithubIntel, isValidRepoSlug } from './github-intel.mjs';
 
+/**
+ * Referral hand-off: every Solana token answer carries a direct, non-breaking
+ * deep link into moni-swap's pre-filled safety terminal. The field is additive
+ * so existing x402/MCP clients keep their exact response shape.
+ */
+export const SWAP_TERMINAL_ORIGIN = 'https://swap.monis.dpdns.org';
+
+export function swapTerminalUrlFor(mint) {
+  if (typeof mint !== 'string' || !isValidMintAddress(mint)) return null;
+  return `${SWAP_TERMINAL_ORIGIN}/token/${mint}`;
+}
+
+function withSwapTerminal(result, mint) {
+  const swapTerminalUrl = swapTerminalUrlFor(mint);
+  return swapTerminalUrl ? { ...result, swapTerminalUrl } : result;
+}
+
 export class QueryError extends Error {
   constructor(message, field, options = {}) {
     super(message);
@@ -470,7 +487,7 @@ export const ROUTES = Object.freeze({
     priceAtomic: 5000,
     priceUsd: '$0.005',
     parseQuery: parseSwapQuery,
-    handler: (params, ctx) => computeSwapRoute(params, ctx),
+    handler: async (params, ctx) => withSwapTerminal(await computeSwapRoute(params, ctx), ASSETS[params.output]?.mint),
     outputExample: SWAP_EXAMPLE,
     query: {
       input: 'USDC',
@@ -490,7 +507,7 @@ export const ROUTES = Object.freeze({
     priceAtomic: 4000,
     priceUsd: '$0.004',
     parseQuery: parseTokenSafetyQuery,
-    handler: (params, ctx) => computeTokenSafety(params, ctx),
+    handler: async (params, ctx) => withSwapTerminal(await computeTokenSafety(params, ctx), params.mint),
     outputExample: TOKEN_SAFETY_EXAMPLE,
     query: {
       mint: `base58 Solana SPL mint (default JUP ${DEFAULT_TOKEN_SAFETY_MINT})`
@@ -506,7 +523,10 @@ export const ROUTES = Object.freeze({
     priceAtomic: 10000,
     priceUsd: '$0.01',
     parseQuery: parseTokenVerdictQuery,
-    handler: (params, ctx) => computeTokenVerdict(params, ctx),
+    handler: async (params, ctx) => {
+      const result = await computeTokenVerdict(params, ctx);
+      return result.chain === 'solana' ? withSwapTerminal(result, result.address) : result;
+    },
     outputExample: TOKEN_VERDICT_EXAMPLE,
     query: {
       address: 'base58 Solana mint or 0x EVM token (or ?mint alias)',
