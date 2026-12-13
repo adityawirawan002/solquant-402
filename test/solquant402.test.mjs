@@ -15,6 +15,9 @@ import {
 import { computePmammQuote, capitalPhi, phiInv, pmAmmState } from '../src/lib/pmamm.mjs';
 import { isValidBase58Address, pqOverheadTable, resetAuditCache, resetRpcBlockMemo } from '../src/lib/solana-intel.mjs';
 import { isValidMintAddress, scoreTokenSafety } from '../src/lib/token-safety.mjs';
+import { extractWebPage, htmlToMarkdown, validatePublicHttpUrl } from '../src/lib/web-extract.mjs';
+import { computeMarketSignals } from '../src/lib/polymarket-intel.mjs';
+import { computeCommitCadence, computeMaintenanceScore, isValidRepoSlug } from '../src/lib/github-intel.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -28,7 +31,10 @@ const PAID_ROUTES = [
   '/x402/token-safety',
   '/x402/token-verdict',
   '/x402/wallet-risk',
-  '/x402/smart-money'
+  '/x402/smart-money',
+  '/x402/web-extract',
+  '/x402/polymarket-intel',
+  '/x402/github-intel'
 ];
 const LEGACY_ROUTES = ['/x402/perps-hedge', '/x402/pmamm-quote', '/x402/pq-audit', '/x402/swap-route', '/x402/token-safety'];
 const JUP_MINT = 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN';
@@ -459,7 +465,10 @@ test('exact prices per endpoint', async () => {
     '/x402/token-safety': '4000',
     '/x402/token-verdict': '10000',
     '/x402/wallet-risk': '8000',
-    '/x402/smart-money': '10000'
+    '/x402/smart-money': '10000',
+    '/x402/web-extract': '15000',
+    '/x402/polymarket-intel': '20000',
+    '/x402/github-intel': '15000'
   });
 });
 
@@ -756,7 +765,7 @@ test('discovery manifest is a complete dual-chain v2 resource-server document', 
   assert.equal(body.payTo, CONFIG.payTo);
   assert.equal(body.facilitator, CONFIG.facilitator);
   assert.equal(body.feePayer, 'MockFeePayer111111111111111111111111111111');
-  assert.equal(body.resources.length, 8);
+  assert.equal(body.resources.length, 11);
   for (const resource of body.resources) {
     assert.equal(typeof resource, 'string');
     assert.ok(resource.startsWith(`${BASE}/x402/`));
@@ -769,9 +778,12 @@ test('discovery manifest is a complete dual-chain v2 resource-server document', 
     `${BASE}/x402/token-safety`,
     `${BASE}/x402/token-verdict`,
     `${BASE}/x402/wallet-risk`,
-    `${BASE}/x402/smart-money`
+    `${BASE}/x402/smart-money`,
+    `${BASE}/x402/web-extract`,
+    `${BASE}/x402/polymarket-intel`,
+    `${BASE}/x402/github-intel`
   ]);
-  assert.equal(body.endpoints.length, 8);
+  assert.equal(body.endpoints.length, 11);
   for (const endpoint of body.endpoints) {
     assert.ok(endpoint.url.startsWith(BASE));
     assert.ok(endpoint.price.amountAtomic);
@@ -803,7 +815,7 @@ test('llms.txt is plain text with all endpoints and payment instructions', async
   for (const path of PAID_ROUTES) assert.ok(text.includes(path), path);
 });
 
-test('openapi.json is 3.1.0 with eight paths plus /mcp and 402 headers', async () => {
+test('openapi.json is 3.1.0 with eleven paths plus /mcp and 402 headers', async () => {
   const res = await handleRequest(request('/openapi.json'), {}, { fetchImpl: makeMockFetch() });
   assert.equal(res.status, 200);
   const spec = await json(res);
@@ -829,19 +841,19 @@ test('openapi.json is 3.1.0 with eight paths plus /mcp and 402 headers', async (
   assert.equal(spec.paths['/mcp'].post.security.length, 0);
 });
 
-test('health reports 8 endpoints, both networks, payTo and live feePayer', async () => {
+test('health reports 11 endpoints, both networks, payTo and live feePayer', async () => {
   const res = await handleRequest(request('/api/health'), {}, { fetchImpl: makeMockFetch() });
   assert.equal(res.status, 200);
   const body = await json(res);
   assert.equal(body.ok, true);
   assert.equal(body.service, 'solquant-402');
-  assert.equal(body.version, '1.2.0');
+  assert.equal(body.version, '1.3.0');
   assert.equal(body.network, CONFIG.networkV2);
   assert.equal(body.payTo, CONFIG.payTo);
   assert.equal(body.facilitator, CONFIG.facilitator);
   assert.equal(body.feePayer, 'MockFeePayer111111111111111111111111111111');
-  assert.equal(body.endpoints, 8);
-  assert.equal(body.previews, 8);
+  assert.equal(body.endpoints, 11);
+  assert.equal(body.previews, 11);
 });
 
 test('landing page is HTML with all endpoints, both chains, prices, payTo and feePayer', async () => {
@@ -1137,12 +1149,12 @@ test('POST /mcp initialize returns MCP 2025-03-26 server info', async () => {
   assert.ok(body.result.capabilities.tools);
 });
 
-test('POST /mcp tools/list advertises all eight tools with x402 URLs, dual-chain prices and schemas', async () => {
+test('POST /mcp tools/list advertises all eleven tools with x402 URLs, dual-chain prices and schemas', async () => {
   const res = await handleRequest(postRequest('/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/list' }), {}, { fetchImpl: makeMockFetch() });
   assert.equal(res.status, 200);
   const body = await json(res);
   const tools = body.result.tools;
-  assert.equal(tools.length, 8);
+  assert.equal(tools.length, 11);
   assert.deepEqual(tools.map((t) => t.name), [
     'perps_hedge',
     'pmamm_quote',
@@ -1151,7 +1163,10 @@ test('POST /mcp tools/list advertises all eight tools with x402 URLs, dual-chain
     'token_safety',
     'token_verdict',
     'wallet_risk',
-    'smart_money'
+    'smart_money',
+    'web_extract',
+    'polymarket_intel',
+    'github_intel'
   ]);
   const safety = tools.find((t) => t.name === 'token_safety');
   assert.equal(safety._meta['solquant/x402Url'], `${BASE}/x402/token-safety`);
@@ -1199,7 +1214,7 @@ test('POST /mcp tools/call explains the paid and preview URLs; ping and errors a
 test('discovery manifest lists Base USDC alongside Solana USDC in alsoAccepts', async () => {
   const res = await handleRequest(request('/.well-known/x402'), {}, { fetchImpl: makeMockFetch() });
   const body = await json(res);
-  assert.equal(body.endpointCount, 8);
+  assert.equal(body.endpointCount, 11);
   assert.ok(body.networks.includes(BASE_NETWORK));
   assert.ok(body.networks.includes(SOLANA_NETWORK));
   assert.equal(body.payToByChain.base, CONFIG.basePayTo);
@@ -1213,7 +1228,7 @@ test('discovery manifest lists Base USDC alongside Solana USDC in alsoAccepts', 
   assert.equal(sol.asset, CONFIG.asset);
   assert.equal(sol.payTo, CONFIG.payTo);
   assert.equal(body.mcp.url, `${BASE}/mcp`);
-  assert.equal(body.previews.length, 8);
+  assert.equal(body.previews.length, 11);
 });
 
 test('openapi + landing + health surface token-safety, /mcp and both chains', async () => {
@@ -1221,7 +1236,7 @@ test('openapi + landing + health surface token-safety, /mcp and both chains', as
   const spec = await json(await handleRequest(request('/openapi.json'), {}, { fetchImpl }));
   assert.ok(spec.paths['/x402/token-safety']);
   assert.ok(spec.paths['/mcp'].post);
-  assert.equal(spec.info.version, '1.2.0');
+  assert.equal(spec.info.version, '1.3.0');
   assert.ok(spec['x-x402'].networks.includes(BASE_NETWORK));
   assert.equal(spec['x-x402'].alsoAccepts[0].payTo, CONFIG.basePayTo);
 
@@ -1235,7 +1250,7 @@ test('openapi + landing + health surface token-safety, /mcp and both chains', as
   assert.ok(html.includes(CONFIG.baseAsset));
 
   const health = await json(await handleRequest(request('/api/health'), {}, { fetchImpl }));
-  assert.equal(health.endpoints, 8);
+  assert.equal(health.endpoints, 11);
   assert.equal(health.base.payTo, CONFIG.basePayTo);
   assert.equal(health.base.network, BASE_NETWORK);
   assert.equal(health.solana.payTo, CONFIG.payTo);
@@ -1648,7 +1663,7 @@ test('smart-money token mode with dead market data returns nulls plus warnings',
 
 /* ───────────────────────── v1.2 discovery + MCP + UI ───────────────────────── */
 
-test('all eight paid routes return 402 with dual-chain v2 challenge and Bazaar schema', async () => {
+test('all eleven paid routes return 402 with dual-chain v2 challenge and Bazaar schema', async () => {
   const fetchImpl = makeMockFetch();
   for (const path of PAID_ROUTES) {
     const res = await handleRequest(request(path), {}, { fetchImpl });
@@ -1666,10 +1681,10 @@ test('all eight paid routes return 402 with dual-chain v2 challenge and Bazaar s
   }
 });
 
-test('openapi covers all 8 paid paths with x-payment-info and correct 1.2.0 version', async () => {
+test('openapi covers all 11 paid paths with x-payment-info and correct 1.3.0 version', async () => {
   const spec = await json(await handleRequest(request('/openapi.json'), {}, { fetchImpl: makeMockFetch() }));
-  assert.equal(spec.info.version, '1.2.0');
-  assert.equal(Object.keys(spec.paths).length, 9, '8 paid + /mcp');
+  assert.equal(spec.info.version, '1.3.0');
+  assert.equal(Object.keys(spec.paths).length, 12, '11 paid + /mcp');
   for (const path of PAID_ROUTES) {
     const op = spec.paths[path].get;
     assert.ok(op, path);
@@ -1688,11 +1703,11 @@ test('openapi covers all 8 paid paths with x-payment-info and correct 1.2.0 vers
   assert.equal(spec.paths['/x402/wallet-risk'].get['x-payment-info'].price.amount, '0.008000');
 });
 
-test('discovery manifest lists all 8 endpoints, 8 previews and 8 MCP tools', async () => {
+test('discovery manifest lists all 11 endpoints, 11 previews and 11 MCP tools', async () => {
   const body = await json(await handleRequest(request('/.well-known/x402'), {}, { fetchImpl: makeMockFetch() }));
-  assert.equal(body.endpointCount, 8);
-  assert.equal(body.resources.length, 8);
-  assert.equal(body.previews.length, 8);
+  assert.equal(body.endpointCount, 11);
+  assert.equal(body.resources.length, 11);
+  assert.equal(body.previews.length, 11);
   assert.deepEqual(body.mcp.tools, [
     'perps_hedge',
     'pmamm_quote',
@@ -1701,7 +1716,10 @@ test('discovery manifest lists all 8 endpoints, 8 previews and 8 MCP tools', asy
     'token_safety',
     'token_verdict',
     'wallet_risk',
-    'smart_money'
+    'smart_money',
+    'web_extract',
+    'polymarket_intel',
+    'github_intel'
   ]);
   const ids = body.endpoints.map((e) => e.id);
   assert.ok(ids.includes('token-verdict'));
@@ -1719,7 +1737,7 @@ test('discovery manifest lists all 8 endpoints, 8 previews and 8 MCP tools', asy
 test('MCP tools/list advertises token_verdict, wallet_risk, smart_money with correct schemas and prices', async () => {
   const body = await json(await handleRequest(postRequest('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }), {}, { fetchImpl: makeMockFetch() }));
   const tools = Object.fromEntries(body.result.tools.map((t) => [t.name, t]));
-  assert.equal(body.result.tools.length, 8);
+  assert.equal(body.result.tools.length, 11);
 
   assert.equal(tools.token_verdict._meta['solquant/x402Url'], `${BASE}/x402/token-verdict`);
   assert.equal(tools.token_verdict._meta['solquant/previewUrl'], `${BASE}/preview/token-verdict`);
@@ -1759,7 +1777,7 @@ test('MCP tools/call resolves each new tool to its paid + preview URLs', async (
   }
 });
 
-test('landing page, llms.txt and health surface all 8 endpoints and both chains', async () => {
+test('landing page, llms.txt and health surface all 11 endpoints and both chains', async () => {
   const fetchImpl = makeMockFetch();
   const html = await (await handleRequest(request('/'), {}, { fetchImpl })).text();
   for (const path of PAID_ROUTES) assert.ok(html.includes(path), path);
@@ -1767,17 +1785,17 @@ test('landing page, llms.txt and health surface all 8 endpoints and both chains'
     assert.ok(html.includes(preview), preview);
   }
   assert.ok(html.includes('$0.008'));
-  assert.ok(html.includes('Eight production endpoints'));
+  assert.ok(html.includes('11 production endpoints'));
 
   const llms = await (await handleRequest(request('/llms.txt'), {}, { fetchImpl })).text();
-  assert.match(llms, /## Paid endpoints \(8\)/);
+  assert.match(llms, /## Paid endpoints \(11\)/);
   for (const path of PAID_ROUTES) assert.ok(llms.includes(path), path);
   for (const tool of ['token_verdict', 'wallet_risk', 'smart_money']) assert.ok(llms.includes(tool), tool);
 
   const health = await json(await handleRequest(request('/api/health'), {}, { fetchImpl }));
-  assert.equal(health.version, '1.2.0');
-  assert.equal(health.endpoints, 8);
-  assert.equal(health.previews, 8);
+  assert.equal(health.version, '1.3.0');
+  assert.equal(health.endpoints, 11);
+  assert.equal(health.previews, 11);
 });
 
 test('the three new previews are free, marked preview:true and never call the facilitator', async () => {
@@ -1806,7 +1824,7 @@ test('previews honour explicit query overrides and reject malformed values with 
   assert.match((await json(bad)).error, /Unknown symbol/);
 });
 
-test('bundled worker v1.2 contains the new routes, tools and stays Web-standard only', async () => {
+test('bundled worker v1.3 contains the new routes, tools and stays Web-standard only', async () => {
   const code = await readFile(resolve(root, 'dist/worker.mjs'), 'utf8');
   for (const needle of ['/x402/token-verdict', '/x402/wallet-risk', '/x402/smart-money', 'token_verdict', 'wallet_risk', 'smart_money', 'eth_call', 'getTokenLargestAccounts']) {
     assert.ok(code.includes(needle), needle);
@@ -1934,4 +1952,705 @@ test('smart-money flow helpers match the documented formulas', async () => {
   assert.equal(whalePressure({ top10Pct: 40, imbalance24h: 0.3 }), 'ACCUMULATION');
   assert.equal(whalePressure({ top10Pct: 40, imbalance24h: -0.3 }), 'DISTRIBUTION');
   assert.equal(whalePressure({ top10Pct: 40, imbalance24h: 0 }), 'NEUTRAL');
+});
+
+/* ───────────── v1.3 agent-utility endpoints: web / Polymarket / GitHub ───────────── */
+
+const WEB_HTML_FIXTURE = `<!doctype html>
+<html><head>
+  <title>  Test &amp; Page </title>
+  <meta name="description" content="A test page for extraction.">
+  <link rel="canonical" href="/canonical">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Test"}</script>
+  <style>body{color:red}</style>
+</head><body>
+  <nav><a href="/nav">Nav junk</a></nav>
+  <h1>Welcome <em>Agent</em></h1>
+  <p>This is <strong>bold</strong> and <a href="/docs">docs</a>.</p>
+  <ul><li>One</li><li>Two</li></ul>
+  <pre><code>const x = 1;</code></pre>
+  <table><tr><th>Name</th><th>Value</th></tr><tr><td>A</td><td>1</td></tr></table>
+  <a href="https://example.com/docs">docs</a>
+  <footer>Footer junk</footer>
+  <script>alert('x')</script>
+</body></html>`;
+
+const PM_NOW = Date.parse('2026-12-13T00:00:00.000Z');
+
+function pmRows() {
+  const now = Date.now();
+  return [
+    {
+      id: '1',
+      slug: 'fed-cut',
+      question: 'Will the Fed cut rates?',
+      outcomes: '["Yes","No"]',
+      outcomePrices: '["0.40","0.63"]',
+      bestBid: 0.41,
+      bestAsk: 0.43,
+      liquidityNum: 500000,
+      volume24hr: 900000,
+      closed: false,
+      endDate: new Date(now + 2 * 86400000).toISOString(),
+      clobTokenIds: '["tok-fed"]'
+    },
+    {
+      id: '2',
+      slug: 'sol-1000',
+      question: 'Will SOL hit $1000?',
+      outcomes: '["Yes","No"]',
+      outcomePrices: '["0.02","0.98"]',
+      liquidityNum: 100000,
+      volume24hr: 50000,
+      closed: false,
+      endDate: new Date(now + 86400000).toISOString(),
+      clobTokenIds: '["tok-sol"]'
+    },
+    {
+      id: '3',
+      slug: 'illiquid',
+      question: 'Illiquid market',
+      outcomes: '["Yes","No"]',
+      outcomePrices: '["0.50","0.50"]',
+      liquidityNum: 100,
+      volume24hr: 5,
+      closed: false,
+      endDate: new Date(now + 5 * 86400000).toISOString()
+    },
+    {
+      id: '4',
+      slug: 'election',
+      question: 'Election winner?',
+      outcomes: '["Yes","No"]',
+      outcomePrices: '["0.55","0.45"]',
+      bestBid: 0.54,
+      bestAsk: 0.56,
+      liquidityNum: 300000,
+      volume24hr: 100000,
+      closed: false,
+      endDate: new Date(now + 20 * 86400000).toISOString()
+    }
+  ];
+}
+
+function ghRepoFixture() {
+  const now = Date.now();
+  return {
+    description: 'Cloudflare Workers SDK.',
+    stargazers_count: 3200,
+    forks_count: 780,
+    open_issues_count: 410,
+    subscribers_count: 45,
+    license: { spdx_id: 'MIT' },
+    default_branch: 'main',
+    created_at: '2021-11-01T00:00:00.000Z',
+    pushed_at: new Date(now - 2 * 86400000).toISOString(),
+    updated_at: new Date(now - 86400000).toISOString(),
+    language: 'TypeScript',
+    topics: ['cloudflare', 'workers', 'serverless'],
+    archived: false,
+    fork: false,
+    size: 120000
+  };
+}
+
+function ghCommitsFixture() {
+  const now = Date.now();
+  return Array.from({ length: 10 }, (_, index) => ({
+    commit: { author: { date: new Date(now - (index + 1) * 0.5 * 86400000).toISOString() } }
+  }));
+}
+
+function ghReleasesFixture() {
+  return [
+    {
+      tag_name: 'v4.0.0',
+      name: 'v4.0.0',
+      published_at: new Date(Date.now() - 20 * 86400000).toISOString(),
+      prerelease: false,
+      draft: false,
+      html_url: 'https://github.com/cloudflare/workers-sdk/releases/tag/v4.0.0'
+    }
+  ];
+}
+
+test('web-extract 402 advertises 15000 atomic and a required url in the Bazaar schema', async () => {
+  const res = await handleRequest(request('/x402/web-extract'), {}, { fetchImpl: makeMockFetch() });
+  assert.equal(res.status, 402);
+  const body = await json(res);
+  assert.equal(body.accepts[0].amount, '15000');
+  const decoded = JSON.parse(base64DecodeUtf8(res.headers.get('PAYMENT-REQUIRED')));
+  assert.equal(decoded.extensions.bazaar.info.input.queryParams.url, 'https://example.com/');
+  assert.equal(decoded.extensions.bazaar.info.output.type, 'json');
+});
+
+test('web-extract rejects SSRF targets, credentials and non-http schemes with 400 before any fetch', async () => {
+  const blocked = [
+    'http://127.0.0.1/',
+    'http://127.1/',
+    'http://localhost/',
+    'http://10.0.0.5/',
+    'http://192.168.1.1/',
+    'http://169.254.169.254/latest/meta-data',
+    'http://[::1]/',
+    'http://[fc00::1]/',
+    'http://printer.local/',
+    'http://service.internal/',
+    'http://2130706433/',
+    'http://0x7f000001/',
+    'ftp://example.com/file',
+    'https://user:pass@example.com/',
+    'javascript:alert(1)'
+  ];
+  for (const target of blocked) {
+    const fetchImpl = makeMockFetch();
+    const res = await handleRequest(request(`/x402/web-extract?url=${encodeURIComponent(target)}`), {}, { fetchImpl });
+    assert.equal(res.status, 400, target);
+    assert.equal((await json(res)).field, 'url', target);
+    assert.equal(fetchImpl.calls.length, 0, `${target} must not reach the network`);
+  }
+  const bare = await handleRequest(request('/x402/web-extract'), {}, { fetchImpl: makeMockFetch() });
+  assert.equal(bare.status, 402, 'a bare discovery probe still gets the challenge');
+});
+
+test('web-extract happy path returns clean Markdown, tables, JSON-LD, links and provenance', async () => {
+  const fetchImpl = makeMockFetch({
+    'example.com/page': () =>
+      new Response(WEB_HTML_FIXTURE, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })
+  });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(
+    request(`/x402/web-extract?url=${encodeURIComponent('https://example.com/page')}`, { 'PAYMENT-SIGNATURE': payload }),
+    {},
+    { fetchImpl }
+  );
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.ok, true);
+  assert.equal(body.title, 'Test & Page');
+  assert.equal(body.description, 'A test page for extraction.');
+  assert.equal(body.canonicalUrl, 'https://example.com/canonical');
+  assert.ok(body.markdown.includes('# Welcome Agent'));
+  assert.ok(body.markdown.includes('**bold**'));
+  assert.ok(body.markdown.includes('[docs](https://example.com/docs)'));
+  assert.ok(body.markdown.includes('- One'));
+  assert.ok(body.markdown.includes('```\nconst x = 1;\n```'));
+  assert.ok(!body.markdown.includes('Nav junk'));
+  assert.ok(!body.markdown.includes('Footer junk'));
+  assert.ok(!body.markdown.includes('alert'));
+  assert.equal(body.links.filter((link) => link === 'https://example.com/docs').length, 1, 'links are deduped');
+  assert.deepEqual(body.tables, [[['Name', 'Value'], ['A', '1']]]);
+  assert.equal(body.jsonLd.length, 1);
+  assert.equal(body.jsonLd[0].headline, 'Test');
+  assert.ok(body.wordCount > 0);
+  assert.equal(body.provenance.source, 'live-fetch');
+  assert.equal(body.provenance.http_status, 200);
+  assert.ok(body.warnings.includes('FOLLOWED_0_REDIRECTS') === false);
+  assert.ok(fetchImpl.calls.some((call) => call.url === 'https://example.com/page'));
+});
+
+test('web-extract caps maxChars at 30000 and rejects values below 100', async () => {
+  const longHtml = `<html><head><title>Long</title></head><body><p>${'word '.repeat(10000)}</p></body></html>`;
+  const fetchImpl = makeMockFetch({
+    'example.com/long': () => new Response(longHtml, { status: 200, headers: { 'content-type': 'text/html' } })
+  });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const body = await json(
+    await handleRequest(
+      request(`/x402/web-extract?url=${encodeURIComponent('https://example.com/long')}&maxChars=999999`, {
+        'PAYMENT-SIGNATURE': payload
+      }),
+      {},
+      { fetchImpl }
+    )
+  );
+  assert.equal(body.maxChars, 30000);
+  assert.equal(body.markdown.length, 30000);
+  assert.equal(body.truncated, true);
+  assert.ok(body.warnings.some((warning) => warning.startsWith('MARKDOWN_TRUNCATED_AT_30000_CHARS')));
+
+  const bad = await handleRequest(
+    request(`/x402/web-extract?url=${encodeURIComponent('https://example.com/long')}&maxChars=50`),
+    {},
+    { fetchImpl: makeMockFetch() }
+  );
+  assert.equal(bad.status, 400);
+});
+
+test('web-extract hard upstream failures return 502 charged:false and never settle', async () => {
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  for (const [pattern, response] of [
+    ['example.com/boom', () => ({ status: 500, body: { error: 'boom' } })],
+    ['example.com/private-redirect', () => new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/' } })],
+    ['example.com/pdf', () => new Response('%PDF-1.7', { status: 200, headers: { 'content-type': 'application/pdf' } })]
+  ]) {
+    const fetchImpl = makeMockFetch({ [pattern]: response });
+    const target = `https://${pattern}`;
+    const res = await handleRequest(
+      request(`/x402/web-extract?url=${encodeURIComponent(target)}`, { 'PAYMENT-SIGNATURE': payload }),
+      {},
+      { fetchImpl }
+    );
+    assert.equal(res.status, 502, pattern);
+    const body = await json(res);
+    assert.equal(body.charged, false, pattern);
+    assert.ok(!fetchImpl.calls.some((call) => call.url.endsWith('/settle')), `${pattern} must not settle`);
+  }
+});
+
+test('web-extract preview is deterministic, free and validates explicit overrides', async () => {
+  const fetchImpl = makeMockFetch();
+  const res = await handleRequest(request('/preview/web-extract'), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.preview, true);
+  assert.equal(body.title, 'Example Domain');
+  assert.ok(Array.isArray(body.tables));
+  assert.equal(fetchImpl.calls.length, 0, 'deterministic preview never fetches');
+
+  const override = await json(await handleRequest(request('/preview/web-extract?maxChars=20000'), {}, { fetchImpl }));
+  assert.equal(override.maxChars, 20000);
+  const bad = await handleRequest(
+    request(`/preview/web-extract?url=${encodeURIComponent('http://127.0.0.1/')}`),
+    {},
+    { fetchImpl }
+  );
+  assert.equal(bad.status, 400);
+});
+
+test('polymarket-intel 402 advertises 20000 atomic and market signals', async () => {
+  const res = await handleRequest(request('/x402/polymarket-intel'), {}, { fetchImpl: makeMockFetch() });
+  assert.equal(res.status, 402);
+  const body = await json(res);
+  assert.equal(body.accepts[0].amount, '20000');
+  const decoded = JSON.parse(base64DecodeUtf8(res.headers.get('PAYMENT-REQUIRED')));
+  assert.equal(decoded.extensions.bazaar.info.input.queryParams.limit, '10');
+});
+
+test('polymarket-intel computes implied probabilities, overround, spread and opportunity flags', async () => {
+  const fetchImpl = makeMockFetch({
+    'gamma-api.polymarket.com': () => ({ body: pmRows() }),
+    'clob.polymarket.com': () => ({ body: { spread: '0.05' } })
+  });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const body = await json(
+    await handleRequest(request('/x402/polymarket-intel', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl })
+  );
+  assert.equal(body.count, 3, 'the $100-liquidity market is filtered by the default $5k floor');
+  assert.deepEqual(body.markets.map((market) => market.slug), ['fed-cut', 'election', 'sol-1000']);
+
+  const fed = body.markets.find((market) => market.slug === 'fed-cut');
+  assert.deepEqual(fed.outcomeLabels, ['Yes', 'No']);
+  assert.equal(fed.binary, true);
+  assert.equal(fed.impliedYes, 0.4);
+  assert.equal(fed.impliedNo, 0.63);
+  assert.equal(fed.overroundBps, 300);
+  assert.equal(fed.spreadBps, 200);
+  assert.equal(fed.spreadSource, 'gamma-best-bid-ask');
+  assert.equal(fed.volumeToLiquidityRatio, 1.8);
+  assert.equal(fed.daysToEnd, 2);
+  assert.ok(fed.opportunityFlags.includes('HIGH_TURNOVER'));
+  assert.ok(fed.opportunityFlags.includes('NEAR_RESOLUTION'));
+  assert.ok(fed.opportunityFlags.includes('MISPRICED_OVERROUND'));
+
+  const sol = body.markets.find((market) => market.slug === 'sol-1000');
+  assert.equal(sol.spreadBps, 500);
+  assert.equal(sol.spreadSource, 'clob-spread');
+  assert.ok(sol.opportunityFlags.includes('WIDE_SPREAD_MM'));
+  assert.ok(sol.opportunityFlags.includes('NEAR_RESOLUTION'));
+});
+
+test('polymarket-intel honours query, limit and minLiquidity filters', async () => {
+  const fetchImpl = makeMockFetch({ 'gamma-api.polymarket.com': () => ({ body: pmRows() }) });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const filtered = await json(
+    await handleRequest(
+      request('/x402/polymarket-intel?query=fed&limit=1&minLiquidity=200000', { 'PAYMENT-SIGNATURE': payload }),
+      {},
+      { fetchImpl }
+    )
+  );
+  assert.equal(filtered.count, 1);
+  assert.equal(filtered.markets[0].slug, 'fed-cut');
+
+  const noMatch = await json(
+    await handleRequest(
+      request('/x402/polymarket-intel?query=zzzz', { 'PAYMENT-SIGNATURE': payload }),
+      {},
+      { fetchImpl }
+    )
+  );
+  assert.equal(noMatch.count, 0);
+  assert.ok(noMatch.warnings.includes('NO_MARKETS_MATCHED_QUERY'));
+
+  for (const query of ['limit=26', 'limit=0', 'minLiquidity=-1', 'query=' + 'x'.repeat(201)]) {
+    const bad = await handleRequest(request(`/x402/polymarket-intel?${query}`), {}, { fetchImpl: makeMockFetch() });
+    assert.equal(bad.status, 400, query);
+  }
+});
+
+test('polymarket-intel never fabricates numbers when Gamma or CLOB fails', async () => {
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const dead = makeMockFetch({ 'gamma-api.polymarket.com': () => ({ status: 500, body: { error: 'down' } }) });
+  const deadBody = await json(
+    await handleRequest(request('/x402/polymarket-intel', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl: dead })
+  );
+  assert.equal(deadBody.count, 0);
+  assert.deepEqual(deadBody.markets, []);
+  assert.ok(deadBody.warnings.some((warning) => warning.startsWith('POLYMARKET_UNAVAILABLE')));
+  assert.equal(deadBody.provenance.sources.find((source) => source.source === 'polymarket-gamma').status, 'unavailable');
+
+  const clobDead = makeMockFetch({
+    'gamma-api.polymarket.com': () => ({ body: pmRows() }),
+    'clob.polymarket.com': () => ({ status: 500, body: { error: 'down' } })
+  });
+  const clobBody = await json(
+    await handleRequest(request('/x402/polymarket-intel', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl: clobDead })
+  );
+  const sol = clobBody.markets.find((market) => market.slug === 'sol-1000');
+  assert.equal(sol.spreadBps, null, 'a missing CLOB spread stays null');
+  assert.ok(clobBody.warnings.some((warning) => warning.startsWith('CLOB_SPREAD_UNAVAILABLE')));
+});
+
+test('polymarket-intel flags partial outcome prices instead of inventing a complement', async () => {
+  const fetchImpl = makeMockFetch({
+    'gamma-api.polymarket.com': () => ({
+      body: [
+        {
+          id: 'partial',
+          slug: 'partial',
+          question: 'Partial prices?',
+          outcomes: '["Yes","No"]',
+          outcomePrices: '["0.42"]',
+          liquidityNum: 100000,
+          volume24hr: 10000,
+          endDate: new Date(PM_NOW + 86400000).toISOString()
+        }
+      ]
+    })
+  });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const body = await json(
+    await handleRequest(request('/x402/polymarket-intel', { 'PAYMENT-SIGNATURE': payload }), {}, { fetchImpl })
+  );
+  assert.equal(body.markets[0].impliedYes, 0.42);
+  assert.equal(body.markets[0].impliedNo, null);
+  assert.equal(body.markets[0].overroundBps, null);
+  assert.ok(body.warnings.some((warning) => warning.startsWith('OUTCOME_PRICES_PARTIAL')));
+});
+
+test('polymarket-intel preview is deterministic and free', async () => {
+  const fetchImpl = makeMockFetch();
+  const res = await handleRequest(request('/preview/polymarket-intel?limit=25'), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.preview, true);
+  assert.equal(body.limit, 25);
+  assert.equal(body.markets.length, 2);
+  assert.ok(body.markets[0].opportunityFlags.length > 0);
+  assert.equal(fetchImpl.calls.length, 0);
+});
+
+test('github-intel 402 advertises 15000 atomic and a required repo in the Bazaar schema', async () => {
+  const res = await handleRequest(request('/x402/github-intel'), {}, { fetchImpl: makeMockFetch() });
+  assert.equal(res.status, 402);
+  const body = await json(res);
+  assert.equal(body.accepts[0].amount, '15000');
+  const decoded = JSON.parse(base64DecodeUtf8(res.headers.get('PAYMENT-REQUIRED')));
+  assert.equal(decoded.extensions.bazaar.info.input.queryParams.repo, 'cloudflare/workers-sdk');
+});
+
+test('github-intel happy path returns due diligence, cadence, release and maintenance score', async () => {
+  const repo = ghRepoFixture();
+  const releases = ghReleasesFixture();
+  const commits = ghCommitsFixture();
+  const seenAgents = [];
+  const fetchImpl = makeMockFetch({
+    'api.github.com/repos/cloudflare/workers-sdk/releases': ({ init }) => {
+      seenAgents.push(init.headers['User-Agent']);
+      return { body: releases };
+    },
+    'api.github.com/repos/cloudflare/workers-sdk/commits': ({ init }) => {
+      seenAgents.push(init.headers['User-Agent']);
+      return { body: commits };
+    },
+    'api.github.com/repos/cloudflare/workers-sdk': ({ init }) => {
+      seenAgents.push(init.headers['User-Agent']);
+      return { body: repo };
+    }
+  });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const res = await handleRequest(
+    request(`/x402/github-intel?repo=${encodeURIComponent('cloudflare/workers-sdk')}`, { 'PAYMENT-SIGNATURE': payload }),
+    {},
+    { fetchImpl }
+  );
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.repo, 'cloudflare/workers-sdk');
+  assert.equal(body.stars, 3200);
+  assert.equal(body.forks, 780);
+  assert.equal(body.openIssues, 410);
+  assert.equal(body.license, 'MIT');
+  assert.equal(body.defaultBranch, 'main');
+  assert.equal(body.language, 'TypeScript');
+  assert.deepEqual(body.topics, ['cloudflare', 'workers', 'serverless']);
+  assert.equal(body.archived, false);
+  assert.equal(body.fork, false);
+  assert.ok(body.daysSinceLastCommit > 0 && body.daysSinceLastCommit < 3);
+  assert.ok(body.commitCadencePerWeek > 5);
+  assert.equal(body.latestRelease.tagName, 'v4.0.0');
+  assert.equal(body.latestRelease.prerelease, false);
+  assert.ok(body.maintenanceScore >= 80 && body.maintenanceScore <= 100);
+  assert.ok(body.signals.includes('RECENT_COMMITS'));
+  assert.ok(body.signals.includes('HIGH_COMMIT_CADENCE'));
+  assert.ok(body.signals.includes('ELEVATED_OPEN_ISSUES'));
+  assert.ok(body.signals.includes('POPULAR'));
+  assert.equal(body.provenance.sources.length, 3);
+  assert.ok(body.provenance.sources.every((source) => source.status === 'live'));
+  assert.deepEqual(body.warnings, []);
+  assert.deepEqual(seenAgents, ['solquant-402/1.3.0', 'solquant-402/1.3.0', 'solquant-402/1.3.0']);
+});
+
+test('github-intel rejects malformed or path-traversing repo slugs with 400 before any fetch', async () => {
+  const bad = ['no-slash', 'a/b/c', 'owner/..', '../x', 'owner/', '/name', 'owner/na me', 'owner/name?x=1', 'owner/.'];
+  for (const repo of bad) {
+    const fetchImpl = makeMockFetch();
+    const res = await handleRequest(request(`/x402/github-intel?repo=${encodeURIComponent(repo)}`), {}, { fetchImpl });
+    assert.equal(res.status, 400, repo);
+    assert.equal((await json(res)).field, 'repo', repo);
+    assert.equal(fetchImpl.calls.length, 0, repo);
+  }
+  const bare = await handleRequest(request('/x402/github-intel'), {}, { fetchImpl: makeMockFetch() });
+  assert.equal(bare.status, 402);
+});
+
+test('github-intel handles anonymous rate limits and 404s gracefully', async () => {
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const limited = makeMockFetch({
+    'api.github.com/repos/cloudflare/workers-sdk': () =>
+      new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
+        status: 403,
+        headers: { 'content-type': 'application/json', 'x-ratelimit-remaining': '0' }
+      }),
+    'api.github.com/repos/cloudflare/workers-sdk/releases': () => ({ body: [] }),
+    'api.github.com/repos/cloudflare/workers-sdk/commits': () => ({ body: [] })
+  });
+  const limitedBody = await json(
+    await handleRequest(
+      request(`/x402/github-intel?repo=${encodeURIComponent('cloudflare/workers-sdk')}`, { 'PAYMENT-SIGNATURE': payload }),
+      {},
+      { fetchImpl: limited }
+    )
+  );
+  assert.equal(limitedBody.maintenanceScore, null);
+  assert.equal(limitedBody.stars, null);
+  assert.ok(limitedBody.warnings.includes('GITHUB_RATE_LIMITED: repository metadata unavailable'));
+  assert.equal(limitedBody.provenance.sources.find((source) => source.source === 'github-repo').status, 'rate-limited');
+
+  const missing = makeMockFetch({
+    'api.github.com/repos/cloudflare/workers-sdk': () => ({ status: 404, body: { message: 'Not Found' } }),
+    'api.github.com/repos/cloudflare/workers-sdk/releases': () => ({ status: 404, body: { message: 'Not Found' } }),
+    'api.github.com/repos/cloudflare/workers-sdk/commits': () => ({ status: 404, body: { message: 'Not Found' } })
+  });
+  const missingBody = await json(
+    await handleRequest(
+      request(`/x402/github-intel?repo=${encodeURIComponent('cloudflare/workers-sdk')}`, { 'PAYMENT-SIGNATURE': payload }),
+      {},
+      { fetchImpl: missing }
+    )
+  );
+  assert.equal(missingBody.maintenanceScore, null);
+  assert.ok(missingBody.warnings.includes('GITHUB_REPO_NOT_FOUND'));
+});
+
+test('github-intel preview is deterministic and free', async () => {
+  const fetchImpl = makeMockFetch();
+  const res = await handleRequest(request('/preview/github-intel'), {}, { fetchImpl });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.preview, true);
+  assert.equal(body.repo, 'cloudflare/workers-sdk');
+  assert.ok(body.maintenanceScore > 0);
+  assert.equal(fetchImpl.calls.length, 0);
+});
+
+test('v1.3 discovery, OpenAPI, llms.txt and landing surface the three new endpoints', async () => {
+  const fetchImpl = makeMockFetch();
+  const manifest = await json(await handleRequest(request('/.well-known/x402'), {}, { fetchImpl }));
+  for (const [id, price, preview] of [
+    ['web-extract', '15000', '/preview/web-extract'],
+    ['polymarket-intel', '20000', '/preview/polymarket-intel'],
+    ['github-intel', '15000', '/preview/github-intel']
+  ]) {
+    const endpoint = manifest.endpoints.find((entry) => entry.id === id);
+    assert.ok(endpoint, id);
+    assert.equal(endpoint.price.amountAtomic, price, id);
+    assert.equal(endpoint.previewUrl, `${BASE}${preview}`, id);
+  }
+
+  const spec = await json(await handleRequest(request('/openapi.json'), {}, { fetchImpl }));
+  assert.equal(spec.info.version, '1.3.0');
+  assert.equal(spec.paths['/x402/web-extract'].get['x-payment-info'].price.amount, '0.015000');
+  assert.equal(spec.paths['/x402/polymarket-intel'].get['x-payment-info'].price.amount, '0.020000');
+  assert.equal(spec.paths['/x402/github-intel'].get['x-payment-info'].price.amount, '0.015000');
+  assert.deepEqual(
+    spec.paths['/x402/web-extract'].get.parameters.map((parameter) => parameter.name),
+    ['url', 'maxChars']
+  );
+  assert.equal(spec.paths['/x402/web-extract'].get.parameters[0].required, true);
+  assert.equal(spec.paths['/x402/web-extract'].get.parameters[1].schema.maximum, 30000);
+  assert.deepEqual(
+    spec.paths['/x402/polymarket-intel'].get.parameters.map((parameter) => parameter.name),
+    ['query', 'limit', 'minLiquidity']
+  );
+  assert.equal(spec.paths['/x402/polymarket-intel'].get.parameters[1].schema.maximum, 25);
+  assert.deepEqual(
+    spec.paths['/x402/github-intel'].get.parameters.map((parameter) => parameter.name),
+    ['repo']
+  );
+  assert.equal(spec.paths['/x402/github-intel'].get.parameters[0].required, true);
+  assert.equal(spec.paths['/x402/smart-money'].get.parameters.find((parameter) => parameter.name === 'limit').schema.maximum, 10);
+
+  const llms = await (await handleRequest(request('/llms.txt'), {}, { fetchImpl })).text();
+  for (const needle of ['/x402/web-extract', '/x402/polymarket-intel', '/x402/github-intel', 'web_extract', 'polymarket_intel', 'github_intel']) {
+    assert.ok(llms.includes(needle), needle);
+  }
+  assert.match(llms, /## Paid endpoints \(11\)/);
+
+  const html = await (await handleRequest(request('/'), {}, { fetchImpl })).text();
+  for (const needle of ['/x402/web-extract', '/x402/polymarket-intel', '/x402/github-intel', '/preview/web-extract', '/preview/polymarket-intel', '/preview/github-intel']) {
+    assert.ok(html.includes(needle), needle);
+  }
+  assert.ok(html.includes('11 production endpoints'));
+});
+
+test('MCP advertises and resolves the three new agent-utility tools', async () => {
+  const list = await json(
+    await handleRequest(postRequest('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }), {}, { fetchImpl: makeMockFetch() })
+  );
+  const tools = Object.fromEntries(list.result.tools.map((tool) => [tool.name, tool]));
+  assert.equal(list.result.tools.length, 11);
+  for (const [name, route, price] of [
+    ['web_extract', 'web-extract', '15000'],
+    ['polymarket_intel', 'polymarket-intel', '20000'],
+    ['github_intel', 'github-intel', '15000']
+  ]) {
+    assert.equal(tools[name]._meta['solquant/x402Url'], `${BASE}/x402/${route}`, name);
+    assert.equal(tools[name]._meta['solquant/previewUrl'], `${BASE}/preview/${route}`, name);
+    assert.equal(tools[name]._meta['solquant/priceAtomic'], price, name);
+    assert.equal(tools[name].inputSchema.type, 'object', name);
+  }
+  assert.deepEqual(tools.web_extract.inputSchema.required, ['url']);
+  assert.equal(tools.web_extract.inputSchema.properties.maxChars.maximum, 30000);
+  assert.deepEqual(tools.github_intel.inputSchema.required, ['repo']);
+  assert.equal(tools.polymarket_intel.inputSchema.properties.limit.maximum, 25);
+
+  for (const [name, route] of [
+    ['web_extract', 'web-extract'],
+    ['polymarket_intel', 'polymarket-intel'],
+    ['github_intel', 'github-intel']
+  ]) {
+    const res = await handleRequest(
+      postRequest('/mcp', { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name } }),
+      {},
+      { fetchImpl: makeMockFetch() }
+    );
+    const payload = JSON.parse((await json(res)).result.content[0].text);
+    assert.equal(payload.paid.url, `${BASE}/x402/${route}`);
+    assert.equal(payload.freePreview.url, `${BASE}/preview/${route}`);
+  }
+});
+
+test('v1.3 bundled worker contains the new routes and remains Web-standard only', async () => {
+  const code = await readFile(resolve(root, 'dist/worker.mjs'), 'utf8');
+  for (const needle of [
+    '/x402/web-extract',
+    '/x402/polymarket-intel',
+    '/x402/github-intel',
+    'web_extract',
+    'polymarket_intel',
+    'github_intel',
+    'WE_MAX_HTML_BYTES',
+    'clob.polymarket.com',
+    'api.github.com'
+  ]) {
+    assert.ok(code.includes(needle), needle);
+  }
+  assert.ok(!/from\s+['"]node:/.test(code));
+  assert.ok(!/\brequire\s*\(/.test(code));
+  assert.ok(!/\bimport\s*\(\s*['"]/.test(code.replace(/\/\*[\s\S]*?\*\//g, '')));
+  assert.ok(!/\bBuffer\b/.test(code.replace(/\/\*[\s\S]*?\*\//g, '')), 'no Node Buffer in the Worker bundle');
+});
+
+test('v1.3 pure helpers are deterministic and reject unsafe inputs', async () => {
+  assert.equal(validatePublicHttpUrl('https://example.com/a').ok, true);
+  assert.equal(validatePublicHttpUrl('http://127.0.0.1/').ok, false);
+  assert.equal(validatePublicHttpUrl('http://169.254.169.254/').ok, false);
+  assert.equal(validatePublicHttpUrl('https://user:pass@example.com/').ok, false);
+  assert.equal(validatePublicHttpUrl('ftp://example.com/').ok, false);
+
+  const markdown = htmlToMarkdown('<h2>Hi</h2><p>A <a href="/x">link</a></p>', 'https://example.com/');
+  assert.ok(markdown.includes('## Hi'));
+  assert.ok(markdown.includes('[link](https://example.com/x)'));
+  const extracted = extractWebPage('<html><head><title>T</title></head><body><p>one two three</p></body></html>', 'https://example.com/');
+  assert.equal(extracted.title, 'T');
+  assert.equal(extracted.wordCount, 3);
+
+  const signals = computeMarketSignals(
+    {
+      outcomes: '["Yes","No"]',
+      outcomePrices: '["0.40","0.63"]',
+      bestBid: 0.41,
+      bestAsk: 0.43,
+      liquidityNum: 500000,
+      volume24hr: 900000,
+      endDate: '2026-12-15T00:00:00.000Z'
+    },
+    PM_NOW
+  );
+  assert.equal(signals.impliedYes, 0.4);
+  assert.equal(signals.impliedNo, 0.63);
+  assert.equal(signals.overroundBps, 300);
+  assert.equal(signals.spreadBps, 200);
+  assert.equal(signals.daysToEnd, 2);
+  assert.ok(signals.opportunityFlags.includes('MISPRICED_OVERROUND'));
+  const multi = computeMarketSignals({
+    outcomes: '["A","B","C"]',
+    outcomePrices: '["0.4","0.35","0.25"]',
+    liquidityNum: 100000,
+    volume24hr: 10000
+  });
+  assert.equal(multi.binary, false);
+  assert.equal(multi.impliedYes, null);
+  assert.equal(multi.impliedNo, null);
+  assert.equal(multi.overroundBps, null);
+  assert.ok(multi.opportunityFlags.includes('MULTI_OUTCOME_MARKET'));
+
+  assert.equal(isValidRepoSlug('owner/name'), true);
+  assert.equal(isValidRepoSlug('owner/..'), false);
+  assert.equal(isValidRepoSlug('a/b/c'), false);
+  const cadence = computeCommitCadence([
+    { commit: { author: { date: '2026-12-01T00:00:00.000Z' } } },
+    { commit: { author: { date: '2026-12-04T00:00:00.000Z' } } },
+    { commit: { author: { date: '2026-12-08T00:00:00.000Z' } } }
+  ]);
+  assert.equal(cadence.cadence, 2);
+  const stale = computeMaintenanceScore({
+    repo: {
+      archived: true,
+      pushed_at: '2024-01-01T00:00:00.000Z',
+      open_issues_count: 0,
+      license: { spdx_id: 'MIT' },
+      topics: [],
+      stargazers_count: 0
+    },
+    latestCommitDate: NaN,
+    commitsPerWeek: null,
+    latestRelease: null,
+    now: PM_NOW
+  });
+  assert.ok(stale.score < 60);
+  assert.ok(stale.signals.includes('ARCHIVED_REPO'));
+  assert.ok(stale.signals.includes('STALE_OVER_1Y'));
 });

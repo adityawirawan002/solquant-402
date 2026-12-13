@@ -7,7 +7,7 @@ import { CONFIG, getFeePayer, handlePaidRequest, jsonResponse, makeFetch, prefli
 import { ROUTES, PREVIEWS } from './lib/routes.mjs';
 import { buildDiscoveryManifest, buildLlmsTxt, buildOpenApi } from './lib/discovery.mjs';
 import { renderLanding, FAVICON_SVG } from './lib/render.mjs';
-import { handleMcpRequest } from './lib/mcp.mjs';
+import { handleMcpRequest, MCP_TOOLS } from './lib/mcp.mjs';
 
 function requestUrl(request) {
   return new URL(request.url);
@@ -56,7 +56,7 @@ export async function handleRequest(request, env = {}, options = {}) {
           transport: 'http',
           protocolVersion: '2025-03-26',
           method: 'POST',
-          tools: ['perps_hedge', 'pmamm_quote', 'pq_audit', 'swap_route', 'token_safety', 'token_verdict', 'wallet_risk', 'smart_money'],
+          tools: MCP_TOOLS.map((tool) => tool.name),
           example: { jsonrpc: '2.0', id: 1, method: 'tools/list' }
         },
         200,
@@ -216,8 +216,8 @@ export async function handleRequest(request, env = {}, options = {}) {
         facilitator: CONFIG.facilitator,
         feePayer: fee.feePayer,
         feePayerSource: fee.source,
-        endpoints: 8,
-        previews: 8,
+        endpoints: Object.keys(ROUTES).length,
+        previews: Object.keys(PREVIEWS).length,
         mcp: '/mcp',
         uptimeCheck: new Date().toISOString()
       },
@@ -231,7 +231,15 @@ export async function handleRequest(request, env = {}, options = {}) {
       ok: false,
       error: 'Not found',
       service: 'solquant-402',
-      try: ['/', '/.well-known/x402', '/llms.txt', '/openapi.json', '/api/health', '/mcp', '/preview/pmamm', '/preview/pq-audit', '/preview/perps-hedge', '/preview/swap-route', '/preview/token-safety', '/preview/token-verdict', '/preview/wallet-risk', '/preview/smart-money']
+      try: [
+        '/',
+        '/.well-known/x402',
+        '/llms.txt',
+        '/openapi.json',
+        '/api/health',
+        '/mcp',
+        ...Object.keys(PREVIEWS)
+      ]
     },
     404
   );

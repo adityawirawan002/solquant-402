@@ -21,7 +21,10 @@ const MCP_PREVIEW_BY_ROUTE = Object.freeze({
   'token-safety': '/preview/token-safety',
   'token-verdict': '/preview/token-verdict',
   'wallet-risk': '/preview/wallet-risk',
-  'smart-money': '/preview/smart-money'
+  'smart-money': '/preview/smart-money',
+  'web-extract': '/preview/web-extract',
+  'polymarket-intel': '/preview/polymarket-intel',
+  'github-intel': '/preview/github-intel'
 });
 
 const TOOL_SCHEMAS = Object.freeze({
@@ -122,6 +125,46 @@ const TOOL_SCHEMAS = Object.freeze({
       limit: { type: 'integer', minimum: 1, maximum: 10, default: 5, description: 'Radar size' }
     },
     additionalProperties: false
+  },
+  web_extract: {
+    type: 'object',
+    properties: {
+      url: {
+        type: 'string',
+        format: 'uri',
+        description: 'Public http:// or https:// URL (private, loopback, link-local and .internal/.local targets are rejected)'
+      },
+      maxChars: {
+        type: 'integer',
+        minimum: 100,
+        maximum: 30000,
+        default: 12000,
+        description: 'Maximum Markdown characters; values above 30000 are capped'
+      }
+    },
+    required: ['url'],
+    additionalProperties: false
+  },
+  polymarket_intel: {
+    type: 'object',
+    properties: {
+      query: { type: 'string', maxLength: 200, description: 'Optional keyword filter over question, slug and description' },
+      limit: { type: 'integer', minimum: 1, maximum: 25, default: 10 },
+      minLiquidity: { type: 'number', minimum: 0, maximum: 1000000000, default: 5000, description: 'USD liquidity floor' }
+    },
+    additionalProperties: false
+  },
+  github_intel: {
+    type: 'object',
+    properties: {
+      repo: {
+        type: 'string',
+        pattern: '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$',
+        description: 'Public GitHub repository in owner/name form'
+      }
+    },
+    required: ['repo'],
+    additionalProperties: false
   }
 });
 
@@ -133,7 +176,10 @@ const TOOL_NAMES = Object.freeze({
   'token-safety': 'token_safety',
   'token-verdict': 'token_verdict',
   'wallet-risk': 'wallet_risk',
-  'smart-money': 'smart_money'
+  'smart-money': 'smart_money',
+  'web-extract': 'web_extract',
+  'polymarket-intel': 'polymarket_intel',
+  'github-intel': 'github_intel'
 });
 
 export const MCP_TOOLS = Object.freeze(
@@ -236,7 +282,7 @@ export function handleMcpMessage(message) {
       capabilities: { tools: { listChanged: false }, logging: {} },
       serverInfo: MCP_SERVER_INFO,
       instructions:
-        'SOLQUANT-402 advertises eight read-only x402 tools. Use tools/list for schemas, then call each tool over HTTP with an x402 USDC payment on Base Mainnet (eip155:8453) or Solana Mainnet.'
+        `SOLQUANT-402 advertises ${MCP_TOOLS.length} read-only x402 tools. Use tools/list for schemas, then call each tool over HTTP with an x402 USDC payment on Base Mainnet (eip155:8453) or Solana Mainnet.`
     });
   }
 

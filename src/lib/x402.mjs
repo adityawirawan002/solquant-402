@@ -9,7 +9,7 @@
 
 export const CONFIG = Object.freeze({
   service: 'solquant-402',
-  version: '1.2.0',
+  version: '1.3.0',
   name: 'SOLQUANT-402',
   publicBaseUrl: 'https://x402.monis.dpdns.org',
   // Solana Mainnet USDC (v2 CAIP-2 + v1 legacy identifier)
@@ -40,6 +40,8 @@ export const CONFIG = Object.freeze({
   jupiterPerps: 'https://perps-api.jup.ag/v1',
   dexscreener: 'https://api.dexscreener.com/latest/dex/tokens',
   polymarketGamma: 'https://gamma-api.polymarket.com',
+  polymarketClob: 'https://clob.polymarket.com',
+  githubApi: 'https://api.github.com',
   tokenProgram: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
   token2022Program: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
 });
@@ -194,7 +196,7 @@ export async function getFeePayer(fetchImpl, options = {}) {
   try {
     const { ok, json } = await fetchJson(doFetch, `${CONFIG.facilitator}/supported`, {
       method: 'GET',
-      headers: { Accept: 'application/json', 'User-Agent': 'solquant-402/1.0' }
+      headers: { Accept: 'application/json', 'User-Agent': `solquant-402/${CONFIG.version}` }
     }, 5000);
     const feePayer = ok ? extractFeePayer(json) : null;
     if (feePayer) {
@@ -509,7 +511,7 @@ export async function handlePaidRequest(request, route, url, env, opts = {}) {
       `${CONFIG.facilitator}/verify`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'solquant-402/1.0' },
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': `solquant-402/${CONFIG.version}` },
         body: JSON.stringify({ x402Version: version, paymentPayload, paymentRequirements: requirements })
       },
       10000
@@ -560,7 +562,7 @@ export async function handlePaidRequest(request, route, url, env, opts = {}) {
       `${CONFIG.facilitator}/settle`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'solquant-402/1.0' },
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': `solquant-402/${CONFIG.version}` },
         body: JSON.stringify({ x402Version: version, paymentPayload, paymentRequirements: requirements })
       },
       12000

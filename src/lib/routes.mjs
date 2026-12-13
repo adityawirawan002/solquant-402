@@ -11,6 +11,14 @@ import { computeTokenSafety, DEFAULT_TOKEN_SAFETY_MINT, isValidMintAddress } fro
 import { computeTokenVerdict, resolveTokenVerdictTarget } from './token-verdict.mjs';
 import { computeWalletRisk, resolveWalletRiskTarget } from './wallet-risk.mjs';
 import { MAX_RADAR_LIMIT, computeSmartMoney, resolveSmartMoneyTarget } from './smart-money.mjs';
+import { computeWebExtract, validatePublicHttpUrl, WE_MAX_CHARS_CAP, WE_MAX_CHARS_DEFAULT } from './web-extract.mjs';
+import {
+  computePolymarketIntel,
+  PM_DEFAULT_LIMIT,
+  PM_DEFAULT_MIN_LIQUIDITY,
+  PM_MAX_LIMIT
+} from './polymarket-intel.mjs';
+import { computeGithubIntel, isValidRepoSlug } from './github-intel.mjs';
 
 export class QueryError extends Error {
   constructor(message, field, options = {}) {
@@ -135,6 +143,56 @@ export function parseSmartMoneyQuery(sp, defaults = null) {
   return target;
 }
 
+export function parseWebExtractQuery(sp, defaults = null) {
+  const raw = firstParam(sp, ['url']) ?? defaults?.url ?? null;
+  if (!raw) {
+    throw new QueryError('?url is required (a public http:// or https:// URL)', 'url', { missing: true });
+  }
+  const checked = validatePublicHttpUrl(raw);
+  if (!checked.ok) throw new QueryError(`?url ${checked.reason}`, 'url');
+  const maxRaw = sp.get('maxChars');
+  let maxChars = defaults?.maxChars ?? WE_MAX_CHARS_DEFAULT;
+  if (maxRaw !== null && maxRaw !== '') {
+    const value = Number(maxRaw);
+    if (!Number.isFinite(value) || !Number.isInteger(value) || value < 100) {
+      throw new QueryError('?maxChars must be an integer >= 100', 'maxChars');
+    }
+    maxChars = Math.min(value, WE_MAX_CHARS_CAP);
+  }
+  return { url: checked.url, maxChars };
+}
+
+export function parsePolymarketIntelQuery(sp, defaults = null) {
+  const rawQuery = firstParam(sp, ['query']) ?? defaults?.query ?? null;
+  if (rawQuery !== null && rawQuery.length > 200) {
+    throw new QueryError('?query must be 200 characters or fewer', 'query');
+  }
+  return {
+    query: rawQuery,
+    limit: readNumber(sp, 'limit', defaults?.limit ?? PM_DEFAULT_LIMIT, {
+      min: 1,
+      max: PM_MAX_LIMIT,
+      integer: true
+    }),
+    minLiquidity: readNumber(sp, 'minLiquidity', defaults?.minLiquidity ?? PM_DEFAULT_MIN_LIQUIDITY, {
+      min: 0,
+      max: 1_000_000_000
+    })
+  };
+}
+
+export function parseGithubIntelQuery(sp, defaults = null) {
+  const raw = firstParam(sp, ['repo']) ?? defaults?.repo ?? null;
+  if (!raw) {
+    throw new QueryError('?repo is required in owner/name form', 'repo', { missing: true });
+  }
+  if (!isValidRepoSlug(raw)) {
+    throw new QueryError('?repo must match ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ and contain real owner/name segments', 'repo');
+  }
+  const [owner, name] = raw.split('/');
+  return { repo: `${owner}/${name}`, owner, name };
+}
+
 export function parseSwapQuery(sp) {
   const input = readEnum(sp, 'input', ['usdc'], 'usdc');
   if (input !== 'usdc') throw new QueryError('?input must be USDC (the gateway prices in USDC)', 'input');
@@ -256,6 +314,94 @@ const SMART_MONEY_EXAMPLE = {
   metrics: { imbalance_1h: 0.21, volume_accel_1h: 1.42, liquidity_turnover: 0.28, depth_impact_spread_bps: 12.4 },
   top_pairs: [],
   provenance: { sources: [{ source: 'dexscreener', status: 'live' }], fetched_at: '2026-12-08T00:00:00.000Z' },
+  warnings: []
+};
+
+const WEB_EXTRACT_EXAMPLE = {
+  ok: true,
+  url: 'https://example.com/',
+  requestedUrl: 'https://example.com/',
+  title: 'Example Domain',
+  description: 'Illustrative domain used in documents.',
+  canonicalUrl: 'https://example.com/',
+  markdown: '# Example Domain\n\nThis domain is for use in illustrative examples.\n\n- Fast extraction\n- No API key',
+  links: ['https://www.iana.org/domains/example'],
+  tables: [[['Field', 'Value'], ['priceAtomic', '15000']]],
+  jsonLd: [{ '@context': 'https://schema.org', '@type': 'WebPage', name: 'Example Domain' }],
+  wordCount: 18,
+  maxChars: 12000,
+  truncated: false,
+  provenance: { source: 'live-fetch', http_status: 200, bytes_read: 512, sources: [{ source: 'public-web', status: 'live' }] },
+  warnings: []
+};
+
+const POLYMARKET_EXAMPLE = {
+  query: 'fed',
+  limit: 10,
+  minLiquidity: 5000,
+  count: 1,
+  markets: [
+    {
+      id: '1',
+      question: 'Will the Fed cut rates at the next meeting?',
+      slug: 'fed-cut-next-meeting',
+      url: 'https://polymarket.com/event/fed-cut-next-meeting',
+      outcomes: ['Yes', 'No'],
+      impliedYes: 0.42,
+      impliedNo: 0.58,
+      overroundBps: 0,
+      spreadBps: 200,
+      spreadSource: 'gamma-best-bid-ask',
+      bestBid: 0.41,
+      bestAsk: 0.43,
+      volume24hr: 900000,
+      liquidity: 500000,
+      volumeToLiquidityRatio: 1.8,
+      daysToEnd: 2.5,
+      endDate: '2026-12-16T00:00:00Z',
+      opportunityFlags: ['HIGH_TURNOVER', 'NEAR_RESOLUTION'],
+      active: true,
+      closed: false
+    }
+  ],
+  provenance: { sources: [{ source: 'polymarket-gamma', status: 'live' }, { source: 'polymarket-clob', status: 'live' }] },
+  warnings: []
+};
+
+const GITHUB_EXAMPLE = {
+  repo: 'cloudflare/workers-sdk',
+  url: 'https://github.com/cloudflare/workers-sdk',
+  apiUrl: 'https://api.github.com/repos/cloudflare/workers-sdk',
+  description: 'Cloudflare Workers SDK.',
+  stars: 3200,
+  forks: 780,
+  watchers: 45,
+  openIssues: 410,
+  license: 'MIT',
+  defaultBranch: 'main',
+  createdAt: '2021-11-01T00:00:00Z',
+  pushedAt: '2026-12-12T00:00:00Z',
+  updatedAt: '2026-12-12T00:00:00Z',
+  daysSinceLastCommit: 1,
+  commitCadencePerWeek: 12.5,
+  commitWindowDays: 4.5,
+  latestRelease: {
+    tagName: 'v4.0.0',
+    name: 'v4.0.0',
+    publishedAt: '2026-11-20T00:00:00Z',
+    prerelease: false,
+    draft: false,
+    daysSincePublished: 23,
+    url: 'https://github.com/cloudflare/workers-sdk/releases/tag/v4.0.0'
+  },
+  language: 'TypeScript',
+  topics: ['cloudflare', 'workers', 'serverless'],
+  archived: false,
+  fork: false,
+  sizeKb: 120000,
+  maintenanceScore: 95,
+  signals: ['RECENT_COMMITS', 'HIGH_COMMIT_CADENCE', 'ELEVATED_OPEN_ISSUES', 'POPULAR', 'TOPICS_PRESENT'],
+  provenance: { sources: [{ source: 'github-repo', status: 'live' }] },
   warnings: []
 };
 
@@ -404,6 +550,60 @@ export const ROUTES = Object.freeze({
       limit: 'radar size 1..10 (default 5)'
     },
     bazaar: { queryParams: { address: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', symbol: 'JUP', chain: 'solana', limit: '5' } }
+  },
+  '/x402/web-extract': {
+    id: 'web-extract',
+    method: 'GET',
+    path: '/x402/web-extract',
+    title: 'Web Extract',
+    description:
+      'SSRF-guarded public web page extraction: clean readable Markdown (headings, lists, links, code), title/description/canonical URL, up to 30 deduped links, up to 5 structured tables, parsed JSON-LD, word count and explicit provenance. No API key, no browser.',
+    priceAtomic: 15000,
+    priceUsd: '$0.015',
+    parseQuery: parseWebExtractQuery,
+    handler: (params, ctx) => computeWebExtract(params, ctx),
+    outputExample: WEB_EXTRACT_EXAMPLE,
+    query: {
+      url: 'public http:// or https:// URL (required)',
+      maxChars: 'markdown cap 100..30000 (default 12000)'
+    },
+    bazaar: { queryParams: { url: 'https://example.com/', maxChars: '12000' } }
+  },
+  '/x402/polymarket-intel': {
+    id: 'polymarket-intel',
+    method: 'GET',
+    path: '/x402/polymarket-intel',
+    title: 'Polymarket Intel',
+    description:
+      'Live Polymarket Gamma market intelligence: implied YES/NO probabilities, overround bps, best bid/ask or CLOB spread bps, 24h volume, liquidity, volume/liquidity turnover, days to resolution and deterministic opportunity flags (WIDE_SPREAD_MM, HIGH_TURNOVER, NEAR_RESOLUTION, MISPRICED_OVERROUND) with provenance and warnings.',
+    priceAtomic: 20000,
+    priceUsd: '$0.02',
+    parseQuery: parsePolymarketIntelQuery,
+    handler: (params, ctx) => computePolymarketIntel(params, ctx),
+    outputExample: POLYMARKET_EXAMPLE,
+    query: {
+      query: 'optional keyword filter (<= 200 chars)',
+      limit: 'markets 1..25 (default 10)',
+      minLiquidity: 'USD liquidity floor (default 5000)'
+    },
+    bazaar: { queryParams: { query: 'fed', limit: '10', minLiquidity: '5000' } }
+  },
+  '/x402/github-intel': {
+    id: 'github-intel',
+    method: 'GET',
+    path: '/x402/github-intel',
+    title: 'GitHub Intel',
+    description:
+      'Public GitHub repository due diligence: stars, forks, open issues, license, default branch, last push, days since last commit, commit cadence per week, latest release, language, topics, archived/fork flags and a deterministic 0-100 maintenance score with signals. Zero auth for public repos.',
+    priceAtomic: 15000,
+    priceUsd: '$0.015',
+    parseQuery: parseGithubIntelQuery,
+    handler: (params, ctx) => computeGithubIntel(params, ctx),
+    outputExample: GITHUB_EXAMPLE,
+    query: {
+      repo: 'owner/name (required, public repository)'
+    },
+    bazaar: { queryParams: { repo: 'cloudflare/workers-sdk' } }
   }
 });
 
@@ -441,6 +641,18 @@ export const PREVIEWS = Object.freeze({
   '/preview/smart-money': {
     route: ROUTES['/x402/smart-money'],
     params: { symbol: 'JUP', preview: true }
+  },
+  '/preview/web-extract': {
+    route: ROUTES['/x402/web-extract'],
+    params: { url: 'https://example.com/', maxChars: WE_MAX_CHARS_DEFAULT, preview: true }
+  },
+  '/preview/polymarket-intel': {
+    route: ROUTES['/x402/polymarket-intel'],
+    params: { query: null, limit: PM_DEFAULT_LIMIT, minLiquidity: PM_DEFAULT_MIN_LIQUIDITY, preview: true }
+  },
+  '/preview/github-intel': {
+    route: ROUTES['/x402/github-intel'],
+    params: { repo: 'cloudflare/workers-sdk', preview: true }
   }
 });
 

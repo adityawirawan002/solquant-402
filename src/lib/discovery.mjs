@@ -16,7 +16,10 @@ const DISCOVERY_PREVIEW_BY_ROUTE = Object.freeze({
   'token-safety': '/preview/token-safety',
   'token-verdict': '/preview/token-verdict',
   'wallet-risk': '/preview/wallet-risk',
-  'smart-money': '/preview/smart-money'
+  'smart-money': '/preview/smart-money',
+  'web-extract': '/preview/web-extract',
+  'polymarket-intel': '/preview/polymarket-intel',
+  'github-intel': '/preview/github-intel'
 });
 
 function fullUrl(path, base = CONFIG.publicBaseUrl) {
@@ -86,7 +89,7 @@ export function buildDiscoveryManifest(baseUrl = CONFIG.publicBaseUrl, feePayer 
     kind: 'resource-server',
     name: 'SOLQUANT-402',
     description:
-      'Dual-chain pay-per-call quantitative intelligence for Solana and Base: Jupiter Perps hedge sizing, exact Paradigm pm-AMM quotes, post-quantum account audits, live swap routing, SPL token safety, token verdicts, wallet risk, and smart-money orderflow. USDC on Base Mainnet and Solana Mainnet.',
+      'Dual-chain pay-per-call quantitative intelligence for Solana and Base: Jupiter Perps hedge sizing, exact Paradigm pm-AMM quotes, post-quantum account audits, live swap routing, SPL token safety, token verdicts, wallet risk, smart-money orderflow, SSRF-guarded web extraction, Polymarket signals, and GitHub due diligence. USDC on Base Mainnet and Solana Mainnet.',
     network: CONFIG.networkV2,
     networks: [CONFIG.networkV2, CONFIG.networkV1, CONFIG.baseNetworkV2, CONFIG.baseNetworkV1],
     networkDetails: buildNetworks(feePayer),
@@ -145,7 +148,10 @@ export function buildDiscoveryManifest(baseUrl = CONFIG.publicBaseUrl, feePayer 
       { url: fullUrl('/preview/token-safety', baseUrl), description: 'Free token safety sample (JUP by default)' },
       { url: fullUrl('/preview/token-verdict', baseUrl), description: 'Free token verdict sample (JUP by default)' },
       { url: fullUrl('/preview/wallet-risk', baseUrl), description: 'Free wallet risk sample (merchant payTo)' },
-      { url: fullUrl('/preview/smart-money', baseUrl), description: 'Free smart-money sample (JUP token mode)' }
+      { url: fullUrl('/preview/smart-money', baseUrl), description: 'Free smart-money sample (JUP token mode)' },
+      { url: fullUrl('/preview/web-extract', baseUrl), description: 'Deterministic web-extract sample (no network)' },
+      { url: fullUrl('/preview/polymarket-intel', baseUrl), description: 'Deterministic Polymarket signal sample' },
+      { url: fullUrl('/preview/github-intel', baseUrl), description: 'Deterministic GitHub due-diligence sample' }
     ],
     mcp: {
       transport: 'http',
@@ -161,7 +167,10 @@ export function buildDiscoveryManifest(baseUrl = CONFIG.publicBaseUrl, feePayer 
         'token_safety',
         'token_verdict',
         'wallet_risk',
-        'smart_money'
+        'smart_money',
+        'web_extract',
+        'polymarket_intel',
+        'github_intel'
       ],
       supports: ['initialize', 'tools/list', 'tools/call', 'ping']
     },
@@ -199,7 +208,7 @@ export function buildLlmsTxt(baseUrl = CONFIG.publicBaseUrl) {
     '',
     '## MCP discovery',
     `- POST ${fullUrl('/mcp', baseUrl)} — MCP 2025-03-26 JSON-RPC 2.0 (\`initialize\`, \`tools/list\`, \`tools/call\`, \`ping\`)`,
-    '- Tools: `perps_hedge`, `pmamm_quote`, `pq_audit`, `swap_route`, `token_safety`, `token_verdict`, `wallet_risk`, `smart_money`',
+    '- Tools: `perps_hedge`, `pmamm_quote`, `pq_audit`, `swap_route`, `token_safety`, `token_verdict`, `wallet_risk`, `smart_money`, `web_extract`, `polymarket_intel`, `github_intel`',
     '',
     '## Free discovery',
     `- GET ${fullUrl('/', baseUrl)} — HTML landing page`,
@@ -214,6 +223,9 @@ export function buildLlmsTxt(baseUrl = CONFIG.publicBaseUrl) {
     `- GET ${fullUrl('/preview/token-verdict', baseUrl)} — free sample`,
     `- GET ${fullUrl('/preview/wallet-risk', baseUrl)} — free sample`,
     `- GET ${fullUrl('/preview/smart-money', baseUrl)} — free sample`,
+    `- GET ${fullUrl('/preview/web-extract', baseUrl)} — deterministic sample, no network`,
+    `- GET ${fullUrl('/preview/polymarket-intel', baseUrl)} — deterministic sample`,
+    `- GET ${fullUrl('/preview/github-intel', baseUrl)} — deterministic sample`,
     '',
     '## Client example',
     '```js',
@@ -227,13 +239,27 @@ export function buildLlmsTxt(baseUrl = CONFIG.publicBaseUrl) {
     '  -d \'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\'',
     '```',
     '',
-    'Zero API keys. Read-only data sources: Jupiter Perps, Jupiter Lite Swap, DexScreener, Polymarket Gamma, Solana public RPC.',
+    'Zero API keys. Read-only data sources: Jupiter Perps, Jupiter Lite Swap, DexScreener, Polymarket Gamma/CLOB, GitHub REST, Solana public RPC, public web pages.',
     ''
   ];
   return lines.join('\n');
 }
 
-const REQUIRED_QUERY_PARAMS = Object.freeze({ 'wallet-risk': ['address'] });
+const REQUIRED_QUERY_PARAMS = Object.freeze({
+  'wallet-risk': ['address'],
+  'web-extract': ['url'],
+  'github-intel': ['repo']
+});
+
+// `limit` has a different domain on the radar and prediction-market routes.
+const ROUTE_SCHEMA_OVERRIDES = Object.freeze({
+  'smart-money': {
+    limit: { type: 'integer', minimum: 1, maximum: 10, default: 5 }
+  },
+  'polymarket-intel': {
+    limit: { type: 'integer', minimum: 1, maximum: 25, default: 10 }
+  }
+});
 
 function queryParameters(route) {
   const required = REQUIRED_QUERY_PARAMS[route.id] || [];
@@ -269,14 +295,27 @@ function queryParameters(route) {
       description: 'Ticker alternative to address: SOL, JUP, BONK, WIF, USDC, WETH, AERO, VIRTUAL, DEGEN'
     },
     chain: { type: 'string', enum: ['solana', 'base'] },
-    limit: { type: 'integer', minimum: 1, maximum: 10, default: 5 }
+    limit: { type: 'integer', minimum: 1, maximum: 10, default: 5 },
+    url: {
+      type: 'string',
+      format: 'uri',
+      description: 'Public http:// or https:// URL; private, loopback, link-local and .internal/.local targets are rejected'
+    },
+    maxChars: { type: 'integer', minimum: 100, maximum: 30000, default: 12000 },
+    query: { type: 'string', maxLength: 200, description: 'Optional keyword filter' },
+    minLiquidity: { type: 'number', minimum: 0, maximum: 1000000000, default: 5000 },
+    repo: {
+      type: 'string',
+      pattern: '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$',
+      description: 'Public GitHub repository in owner/name form'
+    }
   };
   return Object.keys(route.query).map((name) => ({
     name,
     in: 'query',
     required: required.includes(name),
     description: route.query[name],
-    schema: schemaMap[name] || { type: 'string' }
+    schema: ROUTE_SCHEMA_OVERRIDES[route.id]?.[name] || schemaMap[name] || { type: 'string' }
   }));
 }
 
@@ -340,7 +379,7 @@ export function buildOpenApi(baseUrl = CONFIG.publicBaseUrl) {
       summary: 'MCP JSON-RPC 2.0 discovery endpoint',
       security: [],
       description:
-        'MCP 2025-03-26 JSON-RPC 2.0 endpoint. Supports initialize, tools/list, tools/call and ping for all eight SOLQUANT-402 tools.',
+        `MCP 2025-03-26 JSON-RPC 2.0 endpoint. Supports initialize, tools/list, tools/call and ping for all ${ROUTE_LIST.length} SOLQUANT-402 tools.`,
       requestBody: {
         required: true,
         content: { 'application/json': { schema: { type: 'object', additionalProperties: true } } }
@@ -361,9 +400,9 @@ export function buildOpenApi(baseUrl = CONFIG.publicBaseUrl) {
       title: 'SOLQUANT-402',
       version: CONFIG.version,
       description:
-        'Dual-chain x402 v2 + v1 USDC pay-per-call quantitative intelligence gateway (Base Mainnet eip155:8453 + Solana Mainnet) with token verdicts, wallet risk, smart-money orderflow and an MCP JSON-RPC discovery endpoint. Zero API keys.',
+        'Dual-chain x402 v2 + v1 USDC pay-per-call quantitative intelligence gateway (Base Mainnet eip155:8453 + Solana Mainnet) with token verdicts, wallet risk, smart-money orderflow, web extraction, Polymarket signals, GitHub due diligence and an MCP JSON-RPC discovery endpoint. Zero API keys.',
       'x-guidance':
-        'GET any /x402/* path without PAYMENT-SIGNATURE to receive HTTP 402 with a base64 PAYMENT-REQUIRED challenge advertising exact USDC payment on Solana Mainnet (solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp) and Base Mainnet (eip155:8453). Pay, then retry the same URL with PAYMENT-SIGNATURE. Every route accepts optional query parameters shown in the operation. Free previews: /preview/perps-hedge, /preview/pmamm, /preview/pq-audit, /preview/swap-route, /preview/token-safety, /preview/token-verdict, /preview/wallet-risk, /preview/smart-money. MCP tools are listed at POST /mcp with tools/list.',
+        'GET any /x402/* path without PAYMENT-SIGNATURE to receive HTTP 402 with a base64 PAYMENT-REQUIRED challenge advertising exact USDC payment on Solana Mainnet (solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp) and Base Mainnet (eip155:8453). Pay, then retry the same URL with PAYMENT-SIGNATURE. Every route accepts optional query parameters shown in the operation. Free previews: /preview/perps-hedge, /preview/pmamm, /preview/pq-audit, /preview/swap-route, /preview/token-safety, /preview/token-verdict, /preview/wallet-risk, /preview/smart-money, /preview/web-extract, /preview/polymarket-intel, /preview/github-intel. MCP tools are listed at POST /mcp with tools/list.',
       contact: {
         name: 'SOLQUANT-402',
         url: 'https://x402.monis.dpdns.org',

@@ -22,7 +22,10 @@ const PREVIEW_BY_ROUTE = Object.freeze({
   'token-safety': '/preview/token-safety',
   'token-verdict': '/preview/token-verdict',
   'wallet-risk': '/preview/wallet-risk',
-  'smart-money': '/preview/smart-money'
+  'smart-money': '/preview/smart-money',
+  'web-extract': '/preview/web-extract',
+  'polymarket-intel': '/preview/polymarket-intel',
+  'github-intel': '/preview/github-intel'
 });
 
 export function renderLanding({ feePayer, feePayerSource, baseUrl = CONFIG.publicBaseUrl }) {
@@ -48,7 +51,7 @@ export function renderLanding({ feePayer, feePayerSource, baseUrl = CONFIG.publi
     '@context': 'https://schema.org',
     '@type': 'WebAPI',
     name: 'SOLQUANT-402',
-    description: 'Dual-chain x402 USDC (Base + Solana) pay-per-call quantitative intelligence API: token verdicts, wallet risk, smart-money orderflow',
+    description: 'Dual-chain x402 USDC (Base + Solana) pay-per-call quantitative intelligence API: token verdicts, wallet risk, smart-money orderflow, web extraction, Polymarket signals and GitHub due diligence',
     provider: { '@type': 'Organization', name: 'SOLQUANT-402' },
     documentation: `${baseUrl}/llms.txt`
   });
@@ -59,7 +62,7 @@ export function renderLanding({ feePayer, feePayerSource, baseUrl = CONFIG.publi
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SOLQUANT-402 — Dual-Chain x402 Quant Intelligence</title>
-<meta name="description" content="Pay-per-call quantitative intelligence for Solana and Base. Jupiter Perps hedge sizing, exact Paradigm pm-AMM quotes, PQ account audits, live swap routing, SPL token safety, token verdicts, wallet risk and smart-money orderflow. USDC on Base Mainnet + Solana Mainnet via x402 v2 + v1, plus an MCP JSON-RPC endpoint.">
+<meta name="description" content="Pay-per-call quantitative intelligence for Solana and Base. Jupiter Perps hedge sizing, exact Paradigm pm-AMM quotes, PQ account audits, live swap routing, SPL token safety, token verdicts, wallet risk, smart-money orderflow, SSRF-guarded web extraction, Polymarket signals and GitHub due diligence. USDC on Base Mainnet + Solana Mainnet via x402 v2 + v1, plus an MCP JSON-RPC endpoint.">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="apple-touch-icon" href="/favicon.svg">
 <style>
@@ -134,7 +137,7 @@ footer a{color:var(--dim)}
   <section class="hero">
     <span class="tag"><span class="dot"></span>x402 v2 + v1 · USDC on Base + Solana</span>
     <h1>Quant intelligence,<br><em>metered per call.</em></h1>
-    <p class="lede">Eight production endpoints for perps hedging, pm-AMM microstructure, post-quantum account exposure, swap routing, SPL token safety, dual-chain token verdicts, wallet risk, and smart-money orderflow. Pay in USDC on Base Mainnet or Solana Mainnet. No API keys, no accounts, no subscriptions — a signed payment header and a 200 response. Agents can discover every tool over MCP at <code>POST /mcp</code>.</p>
+    <p class="lede">${ROUTE_LIST.length} production endpoints for perps hedging, pm-AMM microstructure, post-quantum account exposure, swap routing, SPL token safety, dual-chain token verdicts, wallet risk, smart-money orderflow, web extraction, Polymarket signals, and GitHub due diligence. Pay in USDC on Base Mainnet or Solana Mainnet. No API keys, no accounts, no subscriptions — a signed payment header and a 200 response. Agents can discover every tool over MCP at <code>POST /mcp</code>.</p>
     <div class="meta">
       <div><span>Base · payTo</span><code>${esc(CONFIG.basePayTo)}</code></div>
       <div><span>Solana · payTo</span><code>${esc(CONFIG.payTo)}</code></div>
@@ -162,7 +165,10 @@ curl -s ${esc(baseUrl)}/preview/swap-route | jq .routeHops
 curl -s ${esc(baseUrl)}/preview/token-safety | jq '{riskScore,verdict,flags}'
 curl -s '${esc(baseUrl)}/preview/token-verdict?symbol=JUP' | jq '{verdict,verdict_score,warnings}'
 curl -s '${esc(baseUrl)}/preview/wallet-risk?address=${esc(CONFIG.payTo)}' | jq '{risk_score,risk_tier}'
-curl -s '${esc(baseUrl)}/preview/smart-money?symbol=JUP' | jq '{momentum_score,whale_pressure}'</pre>
+curl -s '${esc(baseUrl)}/preview/smart-money?symbol=JUP' | jq '{momentum_score,whale_pressure}'
+curl -s '${esc(baseUrl)}/preview/web-extract' | jq '{title,wordCount,warnings}'
+curl -s '${esc(baseUrl)}/preview/polymarket-intel' | jq '.markets[0] | {impliedYes,overroundBps,opportunityFlags}'
+curl -s '${esc(baseUrl)}/preview/github-intel' | jq '{repo,maintenanceScore,signals}'</pre>
     <pre><span class="c"># unpaid request returns the dual-chain challenge</span>
 curl -si ${esc(baseUrl)}/x402/token-safety \\
   | grep -i '^payment-required'

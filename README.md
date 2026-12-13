@@ -7,10 +7,11 @@ JSON-RPC discovery endpoint.
 No API keys. No accounts. No npm runtime dependencies. A signed USDC payment
 header on **Base Mainnet** or **Solana Mainnet** buys a JSON answer.
 
-v1.2.0 adds the three highest-demand Bazaar categories: **token verdicts**,
-**wallet/address risk**, and **smart-money orderflow** — each dual-chain where
-it applies, each returning explicit `provenance` + `warnings[]` instead of
-inventing a number when an upstream fails.
+v1.3.0 adds three zero-API-key, zero-marginal-cost agent utilities on top of the
+v1.2 analytics stack: **SSRF-guarded web extraction**, **Polymarket quant
+signals**, and **GitHub engineering due diligence**. Every route still returns
+explicit `provenance` + `warnings[]` instead of inventing a number when an
+upstream fails.
 
 - Live: <https://x402.monis.dpdns.org>
 - Base Mainnet (`eip155:8453` / v1 `base`)
@@ -35,16 +36,77 @@ inventing a number when an upstream fails.
 | `GET /x402/token-verdict` | $0.01 (10000) | **Dual-chain** token verdict. Solana: `getAccountInfo` mint/freeze authority, `getTokenLargestAccounts` top-10 concentration, DexScreener liquidity/volume/FDV/pair age/buy-sell ratio, Jupiter `$100` buy→sell round trip. Base: `eth_getCode` + `eth_call` `decimals()`/`totalSupply()`/`symbol()` (local ABI decode) + Base-filtered DexScreener pairs. Deterministic `verdict_score` 0–100 → `PASS`/`CAUTION`/`HIGH_RISK`/`CRITICAL`, `risk_flags[]`, `provenance`, `warnings[]` |
 | `GET /x402/wallet-risk` | $0.008 (8000) | **Dual-chain** wallet exposure. Solana: `getBalance`, `getTokenAccountsByOwner` (SPL Token), `getSignaturesForAddress` (25) failed-tx rate, activity age, HHI concentration, dust/unpriced tokens, batched DexScreener pricing (SOL/USDC/USDT spot fallback). Base: `eth_getBalance`, `eth_getTransactionCount`, `eth_getCode` EOA-vs-contract, parallel `balanceOf(address)` for USDC/WETH/cbBTC/cbETH/AERO/VIRTUAL, optional Blockscout v2 token list (2.5 s timeout). `risk_score` 0–100 → `LOW`/`MODERATE`/`ELEVATED`/`HIGH` |
 | `GET /x402/smart-money` | $0.01 (10000) | Orderflow momentum + whale pressure. Token mode: 5m/1h/6h/24h buy-vs-sell imbalance, volume acceleration `(vol_h1*24)/vol_h24`, liquidity turnover, Solana `getTokenLargestAccounts` whale concentration, Jupiter `$1k` vs `$10k` depth-impact spread. Radar mode: DexScreener token-boosts → pair lookup → flow-adjusted ranking with a `< $25k` liquidity rug filter. `momentum_score` 0–100, `whale_pressure`, `flow_signals[]` |
+| `GET /x402/web-extract` | $0.015 (15000) | **SSRF-guarded** public page extraction: strict http(s) URL validation (no loopback/private/link-local/`.internal`/`.local`, no credentials), 8 s timeout, 1.5 MB raw HTML cap, clean Markdown (headings, lists, links, code, paragraphs; `<script>/<style>/<nav>/<footer>` stripped), `title`, `description`, `canonicalUrl`, top 30 deduped `links`, up to 5 structured `tables`, parsed `jsonLd`, `wordCount`, `provenance`, `warnings[]` |
+| `GET /x402/polymarket-intel` | $0.02 (20000) | Live Polymarket Gamma intelligence: `impliedYes`/`impliedNo`, `overroundBps`, best bid/ask or CLOB `spreadBps`, `volume24hr`, `liquidity`, `volumeToLiquidityRatio`, `daysToEnd`, and `opportunityFlags[]` (`WIDE_SPREAD_MM`, `HIGH_TURNOVER`, `NEAR_RESOLUTION`, `MISPRICED_OVERROUND`, `TAIL_PRICING`) with `provenance` + `warnings[]` |
+| `GET /x402/github-intel` | $0.015 (15000) | Public GitHub due diligence: stars, forks, open issues, license, default branch, `pushedAt`, `daysSinceLastCommit`, `commitCadencePerWeek`, latest release, language, topics, archived/fork flags, deterministic 0–100 `maintenanceScore` + `signals[]`, `provenance`, `warnings[]` (anonymous rate-limit aware) |
 
 Free: `GET /`, `/.well-known/x402`, `/llms.txt`, `/openapi.json`, `/api/health`,
 `/preview/pmamm`, `/preview/pq-audit`, `/preview/perps-hedge`,
 `/preview/swap-route`, `/preview/token-safety`, `/preview/token-verdict`,
-`/preview/wallet-risk`, `/preview/smart-money`.
+`/preview/wallet-risk`, `/preview/smart-money`, `/preview/web-extract`,
+`/preview/polymarket-intel`, `/preview/github-intel`.
 
 MCP: `POST /mcp` (`initialize`, `tools/list`, `tools/call`, `ping`) advertising
 `perps_hedge`, `pmamm_quote`, `pq_audit`, `swap_route`, `token_safety`,
-`token_verdict`, `wallet_risk`, `smart_money` with their x402 URLs, dual-chain
-prices, and JSON input schemas.
+`token_verdict`, `wallet_risk`, `smart_money`, `web_extract`,
+`polymarket_intel`, `github_intel` with their x402 URLs, dual-chain prices, and
+JSON input schemas.
+
+## Quickstart
+
+### MCP (discover first, pay only when you call)
+
+```sh
+# list all 11 tools with x402 URLs, dual-chain prices and JSON schemas
+curl -s -X POST https://x402.monis.dpdns.org/mcp \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' \
+  | jq '.result.tools[] | {name, price: ._meta["solquant/priceAtomic"], url: ._meta["solquant/x402Url"]}'
+
+# resolve one tool to its paid + free preview URL
+curl -s -X POST https://x402.monis.dpdns.org/mcp \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"web_extract"}}' \
+  | jq '.result.structuredContent'
+```
+
+### x402-fetch (Base or Solana USDC)
+
+```js
+import { wrapFetchWithPayment } from '@x402/fetch';
+import { createSigner } from '@x402/svm';
+
+// Solana: signer selects solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp
+const signer = await createSigner('solana', process.env.SVM_PRIVATE_KEY);
+const paidFetch = wrapFetchWithPayment(fetch, signer);
+
+const res = await paidFetch(
+  'https://x402.monis.dpdns.org/x402/web-extract?url=https%3A%2F%2Fexample.com%2F&maxChars=12000'
+);
+console.log(await res.json());
+```
+
+```js
+// Base: the same wrapper works with an EVM signer; the payload network
+// (eip155:8453) selects Base USDC verification and settlement.
+import { createWalletClient, http } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { base } from 'viem/chains';
+
+const account = privateKeyToAccount(process.env.EVM_PRIVATE_KEY);
+const wallet = createWalletClient({ account, chain: base, transport: http() });
+const basePaidFetch = wrapFetchWithPayment(fetch, wallet);
+const baseRes = await basePaidFetch(
+  'https://x402.monis.dpdns.org/x402/github-intel?repo=cloudflare%2Fworkers-sdk'
+);
+```
+
+```sh
+# Inspect any route for free before paying.
+curl -s https://x402.monis.dpdns.org/preview/web-extract | jq '{title, wordCount, warnings}'
+curl -s 'https://x402.monis.dpdns.org/preview/polymarket-intel?limit=5' | jq '.markets[0]'
+curl -s https://x402.monis.dpdns.org/preview/github-intel | jq '{repo, maintenanceScore, signals}'
+```
 
 ## Protocol behaviour
 
@@ -76,6 +138,9 @@ src/lib/chain-data.mjs  shared keyless helpers: Base/Solana RPC pools, local ABI
 src/lib/token-verdict.mjs dual-chain token verdict + deterministic scoring
 src/lib/wallet-risk.mjs dual-chain wallet exposure + HHI scoring
 src/lib/smart-money.mjs orderflow momentum, whale pressure, radar ranking
+src/lib/web-extract.mjs SSRF guard + dependency-free HTML -> Markdown extractor
+src/lib/polymarket-intel.mjs Gamma markets + CLOB spread + opportunity flags
+src/lib/github-intel.mjs GitHub repo/release/commit telemetry + maintenance score
 src/lib/mcp.mjs         MCP 2025-03-26 JSON-RPC discovery (tools/list, tools/call)
 src/lib/routes.mjs      route table + pre-payment query validation
 src/lib/discovery.mjs   .well-known/x402, llms.txt, OpenAPI 3.1
@@ -84,7 +149,7 @@ src/app.mjs             Request -> Response router
 src/worker.mjs          Workers entry (export default { fetch })
 src/server.mjs          local node:http dev server
 scripts/build-worker.mjs zero-dep single-file bundler
-test/solquant402.test.mjs 84 node:test cases
+test/solquant402.test.mjs 112 node:test cases
 ```
 
 ## Develop
@@ -121,8 +186,33 @@ npx wrangler deploy
   can read `0` on the edge; `scripts/bench-pmamm.mjs` measures the identical
   pure module on Node (median 0.085 ms/quote, 739 deterministic math ops).
 - Read-only data: Jupiter Perps, Jupiter Lite Swap, Polymarket Gamma, Solana
-  public RPC, Base public RPC, DexScreener, Blockscout. Never asks for or stores
-  private keys.
+  public RPC, Base public RPC, DexScreener, Blockscout, Polymarket CLOB, GitHub
+  REST, and public web pages. Never asks for or stores private keys.
+- **`web-extract` is SSRF-guarded twice.** The URL is validated before any
+  payment work (scheme, credentials, loopback/private/link-local IPv4, ULA /
+  link-local IPv6, `localhost`, `.local`, `.internal`, single-label and
+  numeric/hex/octal hosts), then redirects are followed manually (max 3) and
+  every hop is revalidated. The fetch has an 8 s timeout, reads at most 1.5 MB
+  of raw HTML, and never uses a browser or npm parser. A blocked redirect or a
+  non-2xx/non-HTML upstream returns `502` with `charged:false` before
+  settlement.
+- **`polymarket-intel` enriches at most the top 5 matches with CLOB
+  `/spread`** (3 s timeout each, ≤ 5 concurrent). Gamma `bestBid`/`bestAsk`
+  takes precedence; a missing CLOB row leaves `spreadBps: null` and adds
+  `CLOB_SPREAD_UNAVAILABLE`. Gamma/CLOB outages return an empty market list
+  with `provenance.sources[].status = "unavailable"` and warnings — never a
+  fabricated probability.
+- **Two-outcome markets map `impliedYes`/`impliedNo` to the first/second
+  outcome probability** and carry `outcomeLabels` so team-vs-team sports
+  markets are not misread as literal Yes/No. Markets with more than two
+  outcomes return `impliedYes: null`, `impliedNo: null`,
+  `overroundBps: null` and a `MULTI_OUTCOME_MARKET` flag.
+- **`github-intel` sends `User-Agent: solquant-402/1.3.0`** and
+  `X-GitHub-Api-Version: 2022-11-28` to the three public endpoints. A `403`/`429`
+  with `x-ratelimit-remaining: 0` becomes `GITHUB_RATE_LIMITED`, null metrics
+  and a `rate-limited` provenance source. `repo` must match
+  `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$` and contain real owner/name segments, so
+  `.`/`..` path traversal is rejected with `400` before any fetch.
 - **No fabricated numbers.** If an upstream fails, the affected metric is
   `null` and a machine-readable `warnings[]` entry names the source (e.g.
   `DEXSCREENER_UNAVAILABLE: ...`). `provenance.sources[]` records `live` /

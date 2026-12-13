@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.adityawirawan002/solquant-402",
   "title": "SOLQUANT-402",
-  "description": "Solana+Base x402 quant APIs: perps, pm-AMM, PQ audit, swap, token safety/verdict, wallet, flow.",
-  "version": "1.2.0",
+  "description": "Solana+Base x402 quant APIs: perps, pm-AMM, PQ audit, swap, token safety/verdict, wallet, flow, web extract, Polymarket signals, GitHub intel.",
+  "version": "1.3.0",
   "websiteUrl": "https://x402.monis.dpdns.org",
   "repository": {
     "url": "https://github.com/adityawirawan002/solquant-402",
