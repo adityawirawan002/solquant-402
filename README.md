@@ -8,6 +8,9 @@ Production-grade **dual-chain x402 v2 + v1** pay-per-call quantitative
 intelligence API, deployed on **Cloudflare Workers**, plus an **MCP 2025-03-26**
 JSON-RPC discovery endpoint.
 
+
+> **Native In-Band MCP x402 Settlement:** Call `POST https://x402.monis.dpdns.org/mcp` (`tools/call`) with `params._meta["x402/payment"]` or a `PAYMENT-SIGNATURE` header to verify, execute, and settle Base or Solana USDC in a single MCP request (verified on [402index.io](https://402index.io)).
+
 No API keys. No accounts. No npm runtime dependencies. A signed USDC payment
 header on **Base Mainnet** or **Solana Mainnet** buys a JSON answer.
 
