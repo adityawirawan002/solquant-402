@@ -1,7 +1,7 @@
 /**
  * Machine-readable discovery surfaces: .well-known/x402, llms.txt, OpenAPI.
  * Every surface advertises BOTH settlement chains (Base Mainnet USDC
- * eip155:8453 and Solana Mainnet USDC) and all five paid endpoints plus the
+ * eip155:8453 and Solana Mainnet USDC), all twelve paid endpoints, and the
  * MCP discovery endpoint.
  */
 
@@ -19,11 +19,19 @@ const DISCOVERY_PREVIEW_BY_ROUTE = Object.freeze({
   'smart-money': '/preview/smart-money',
   'web-extract': '/preview/web-extract',
   'polymarket-intel': '/preview/polymarket-intel',
-  'github-intel': '/preview/github-intel'
+  'github-intel': '/preview/github-intel',
+  'sol-price': '/preview/sol-price'
 });
 
 function fullUrl(path, base = CONFIG.publicBaseUrl) {
   return `${base}${path}`;
+}
+
+function minimumPriceRoute() {
+  return ROUTE_LIST.reduce(
+    (min, route) => (route.priceAtomic < min.priceAtomic ? route : min),
+    ROUTE_LIST[0]
+  );
 }
 
 export function buildNetworks(feePayer = CONFIG.fallbackFeePayer) {
@@ -56,6 +64,7 @@ export function buildNetworks(feePayer = CONFIG.fallbackFeePayer) {
 }
 
 export function buildDiscoveryManifest(baseUrl = CONFIG.publicBaseUrl, feePayer = CONFIG.fallbackFeePayer) {
+  const minPrice = minimumPriceRoute();
   const endpoints = ROUTE_LIST.map((route) => ({
     id: route.id,
     name: route.title,
@@ -89,7 +98,7 @@ export function buildDiscoveryManifest(baseUrl = CONFIG.publicBaseUrl, feePayer 
     kind: 'resource-server',
     name: 'SOLQUANT-402',
     description:
-      'Dual-chain pay-per-call quantitative intelligence for Solana and Base: Jupiter Perps hedge sizing, exact Paradigm pm-AMM quotes, post-quantum account audits, live swap routing, SPL token safety, token verdicts, wallet risk, smart-money orderflow, SSRF-guarded web extraction, Polymarket signals, and GitHub due diligence. USDC on Base Mainnet and Solana Mainnet.',
+      'Dual-chain pay-per-call quantitative intelligence for Solana and Base: Jupiter Perps hedge sizing, exact Paradigm pm-AMM quotes, post-quantum account audits, live swap routing, SPL token safety, token verdicts, wallet risk, smart-money orderflow, SSRF-guarded web extraction, Polymarket signals, GitHub due diligence, and a live Kraken Spot/Hyperliquid/CoinGecko/Pyth crypto price oracle with x402 payment-flow health. 12 paid endpoints and 12 MCP tools; USDC on Base Mainnet and Solana Mainnet.',
     network: CONFIG.networkV2,
     networks: [CONFIG.networkV2, CONFIG.networkV1, CONFIG.baseNetworkV2, CONFIG.baseNetworkV1],
     networkDetails: buildNetworks(feePayer),
@@ -129,6 +138,11 @@ export function buildDiscoveryManifest(baseUrl = CONFIG.publicBaseUrl, feePayer 
     scheme: 'exact',
     maxTimeoutSeconds: CONFIG.maxTimeoutSeconds,
     endpointCount: ROUTE_LIST.length,
+    minPrice: {
+      amountAtomic: String(minPrice.priceAtomic),
+      amountUsd: minPrice.priceUsd,
+      asset: 'USDC'
+    },
     headers: {
       paymentSignature: 'PAYMENT-SIGNATURE',
       legacyPayment: 'X-PAYMENT',
@@ -151,7 +165,8 @@ export function buildDiscoveryManifest(baseUrl = CONFIG.publicBaseUrl, feePayer 
       { url: fullUrl('/preview/smart-money', baseUrl), description: 'Free smart-money sample (JUP token mode)' },
       { url: fullUrl('/preview/web-extract', baseUrl), description: 'Deterministic web-extract sample (no network)' },
       { url: fullUrl('/preview/polymarket-intel', baseUrl), description: 'Deterministic Polymarket signal sample' },
-      { url: fullUrl('/preview/github-intel', baseUrl), description: 'Deterministic GitHub due-diligence sample' }
+      { url: fullUrl('/preview/github-intel', baseUrl), description: 'Deterministic GitHub due-diligence sample' },
+      { url: fullUrl('/preview/sol-price', baseUrl), description: 'Free live 2-symbol spot price preview (SOL/BTC); /api/preview/sol-price is an alias' }
     ],
     mcp: {
       transport: 'http',
@@ -170,7 +185,8 @@ export function buildDiscoveryManifest(baseUrl = CONFIG.publicBaseUrl, feePayer 
         'smart_money',
         'web_extract',
         'polymarket_intel',
-        'github_intel'
+        'github_intel',
+        'sol_price'
       ],
       supports: ['initialize', 'tools/list', 'tools/call', 'ping']
     },
@@ -185,6 +201,7 @@ export function buildDiscoveryManifest(baseUrl = CONFIG.publicBaseUrl, feePayer 
 }
 
 export function buildLlmsTxt(baseUrl = CONFIG.publicBaseUrl) {
+  const minPrice = minimumPriceRoute();
   const lines = [
     '# SOLQUANT-402',
     '',
@@ -204,6 +221,7 @@ export function buildLlmsTxt(baseUrl = CONFIG.publicBaseUrl) {
     '- The gateway verifies, runs the handler, then settles. Upstream failures are never charged.',
     '',
     `## Paid endpoints (${ROUTE_LIST.length})`,
+    `- Minimum price: ${minPrice.priceUsd} USDC (${minPrice.priceAtomic} atomic).`,
     ...ROUTE_LIST.map((route) => `- GET ${fullUrl(route.path, baseUrl)} — ${route.priceUsd} — ${route.description}`),
     '',
     '## MCP discovery',
@@ -211,7 +229,7 @@ export function buildLlmsTxt(baseUrl = CONFIG.publicBaseUrl) {
     '- Official MCP Registry: `org.dpdns.monis/solquant-402` · npm stdio bridge: `npx -y solquant-402-mcp`',
     `- A2A Protocol 0.3.0 Agent Card: GET ${fullUrl('/.well-known/agent-card.json', baseUrl)}`,
     '- Execution Rail (0.25% swap/bridge): AgentRoute MCP at `https://route.monis.dpdns.org/mcp` (`org.dpdns.monis/agentroute`)',
-    '- Tools: `perps_hedge`, `pmamm_quote`, `pq_audit`, `swap_route`, `token_safety`, `token_verdict`, `wallet_risk`, `smart_money`, `web_extract`, `polymarket_intel`, `github_intel`',
+    '- Tools: `perps_hedge`, `pmamm_quote`, `pq_audit`, `swap_route`, `token_safety`, `token_verdict`, `wallet_risk`, `smart_money`, `web_extract`, `polymarket_intel`, `github_intel`, `sol_price`',
     '',
     '## Free discovery',
     `- GET ${fullUrl('/', baseUrl)} — HTML landing page`,
@@ -229,6 +247,7 @@ export function buildLlmsTxt(baseUrl = CONFIG.publicBaseUrl) {
     `- GET ${fullUrl('/preview/web-extract', baseUrl)} — deterministic sample, no network`,
     `- GET ${fullUrl('/preview/polymarket-intel', baseUrl)} — deterministic sample`,
     `- GET ${fullUrl('/preview/github-intel', baseUrl)} — deterministic sample`,
+    `- GET ${fullUrl('/preview/sol-price', baseUrl)} — live 2-symbol spot price preview (SOL/BTC); alias: ${fullUrl('/api/preview/sol-price', baseUrl)}`,
     '',
     '## Client example',
     '```js',
@@ -242,7 +261,7 @@ export function buildLlmsTxt(baseUrl = CONFIG.publicBaseUrl) {
     '  -d \'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\'',
     '```',
     '',
-    'Zero API keys. Read-only data sources: Jupiter Perps, Jupiter Lite Swap, DexScreener, Polymarket Gamma/CLOB, GitHub REST, Solana public RPC, public web pages.',
+    'Zero API keys. Read-only data sources: Jupiter Perps, Jupiter Lite Swap, DexScreener, Polymarket Gamma/CLOB, GitHub REST, Kraken Spot, Hyperliquid Info, CoinGecko, Pyth Hermes, Solana public RPC, public web pages.',
     ''
   ];
   return lines.join('\n');
@@ -311,6 +330,12 @@ function queryParameters(route) {
       type: 'string',
       pattern: '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$',
       description: 'Public GitHub repository in owner/name form'
+    },
+    symbols: {
+      type: 'string',
+      pattern: '^[A-Za-z0-9]+(?:,[A-Za-z0-9]+){0,9}$',
+      default: 'SOL,BTC,ETH,JUP,BONK,WIF',
+      description: 'Comma-separated tickers (max 10): SOL, BTC, ETH, JUP, BONK, WIF, USDC, LINK, ARB, AVAX'
     }
   };
   return Object.keys(route.query).map((name) => ({
@@ -323,6 +348,7 @@ function queryParameters(route) {
 }
 
 export function buildOpenApi(baseUrl = CONFIG.publicBaseUrl) {
+  const minPrice = minimumPriceRoute();
   const paths = {};
   for (const route of ROUTE_LIST) {
     paths[route.path] = {
@@ -403,9 +429,9 @@ export function buildOpenApi(baseUrl = CONFIG.publicBaseUrl) {
       title: 'SOLQUANT-402',
       version: CONFIG.version,
       description:
-        'Dual-chain x402 v2 + v1 USDC pay-per-call quantitative intelligence gateway (Base Mainnet eip155:8453 + Solana Mainnet) with token verdicts, wallet risk, smart-money orderflow, web extraction, Polymarket signals, GitHub due diligence and an MCP JSON-RPC discovery endpoint. Zero API keys.',
+        'Dual-chain x402 v2 + v1 USDC pay-per-call quantitative intelligence gateway (Base Mainnet eip155:8453 + Solana Mainnet) with token verdicts, wallet risk, smart-money orderflow, web extraction, Polymarket signals, GitHub due diligence, a live Kraken Spot/Hyperliquid/CoinGecko/Pyth crypto price oracle and an MCP JSON-RPC discovery endpoint. Zero API keys.',
       'x-guidance':
-        'GET any /x402/* path without PAYMENT-SIGNATURE to receive HTTP 402 with a base64 PAYMENT-REQUIRED challenge advertising exact USDC payment on Solana Mainnet (solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp) and Base Mainnet (eip155:8453). Pay, then retry the same URL with PAYMENT-SIGNATURE. Every route accepts optional query parameters shown in the operation. Free previews: /preview/perps-hedge, /preview/pmamm, /preview/pq-audit, /preview/swap-route, /preview/token-safety, /preview/token-verdict, /preview/wallet-risk, /preview/smart-money, /preview/web-extract, /preview/polymarket-intel, /preview/github-intel. MCP tools are listed at POST /mcp with tools/list.',
+        'GET any /x402/* path without PAYMENT-SIGNATURE to receive HTTP 402 with a base64 PAYMENT-REQUIRED challenge advertising exact USDC payment on Solana Mainnet (solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp) and Base Mainnet (eip155:8453). Pay, then retry the same URL with PAYMENT-SIGNATURE. Every route accepts optional query parameters shown in the operation. Free previews: /preview/perps-hedge, /preview/pmamm, /preview/pq-audit, /preview/swap-route, /preview/token-safety, /preview/token-verdict, /preview/wallet-risk, /preview/smart-money, /preview/web-extract, /preview/polymarket-intel, /preview/github-intel, /preview/sol-price. MCP tools are listed at POST /mcp with tools/list.',
       contact: {
         name: 'SOLQUANT-402',
         url: 'https://x402.monis.dpdns.org',
@@ -442,6 +468,11 @@ export function buildOpenApi(baseUrl = CONFIG.publicBaseUrl) {
         }
       ],
       facilitator: CONFIG.facilitator,
+      minPrice: {
+        amountAtomic: String(minPrice.priceAtomic),
+        amountUsd: minPrice.priceUsd,
+        asset: 'USDC'
+      },
       scheme: 'exact'
     }
   };

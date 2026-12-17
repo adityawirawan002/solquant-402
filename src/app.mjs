@@ -124,7 +124,7 @@ async function tryHandleInbandPaidMcpCall(bodyText, request, url, env, options) 
   );
 }
 
-export async function handleRequest(request, env = {}, options = {}) {
+async function handleRequestInternal(request, env = {}, options = {}) {
   const fetchImpl = makeFetch(options.fetchImpl);
   const method = request.method.toUpperCase();
 
@@ -176,7 +176,7 @@ export async function handleRequest(request, env = {}, options = {}) {
   }
 
   if (method !== 'GET' && method !== 'HEAD') {
-    return jsonResponse({ ok: false, error: 'Method not allowed. Use GET or OPTIONS.' }, 405, { Allow: 'GET, OPTIONS' });
+    return jsonResponse({ ok: false, error: 'Method not allowed. Use GET, HEAD or OPTIONS.' }, 405, { Allow: 'GET, HEAD, OPTIONS' });
   }
 
   const paidRoute = ROUTES[path];
@@ -202,7 +202,8 @@ export async function handleRequest(request, env = {}, options = {}) {
     return handlePaidRequest(request, paidRoute, absoluteUrl, env, { ...options, fetchImpl, params });
   }
 
-  const preview = PREVIEWS[path];
+  const previewPath = path === '/api/preview/sol-price' ? '/preview/sol-price' : path;
+  const preview = PREVIEWS[previewPath];
   if (preview) {
     // Previews use the canonical sample parameters but still honour explicit
     // query overrides (e.g. /preview/token-safety?mint=...), and reject bad
@@ -408,6 +409,17 @@ export async function handleRequest(request, env = {}, options = {}) {
     },
     404
   );
+}
+
+export async function handleRequest(request, env = {}, options = {}) {
+  const response = await handleRequestInternal(request, env, options);
+  if (request.method.toUpperCase() !== 'HEAD') return response;
+  // HTTP HEAD must carry the same status and headers as GET, with no body.
+  return new Response(null, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers
+  });
 }
 
 export { CONFIG, ROUTES, PREVIEWS };

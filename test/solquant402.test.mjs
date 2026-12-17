@@ -10,6 +10,7 @@ import {
   base64DecodeUtf8,
   base64EncodeUtf8,
   base64Json,
+  fetchJson,
   resetFeePayerCache
 } from '../src/lib/x402.mjs';
 import { computePmammQuote, capitalPhi, phiInv, pmAmmState } from '../src/lib/pmamm.mjs';
@@ -18,6 +19,13 @@ import { isValidMintAddress, scoreTokenSafety } from '../src/lib/token-safety.mj
 import { extractWebPage, htmlToMarkdown, validatePublicHttpUrl } from '../src/lib/web-extract.mjs';
 import { computeMarketSignals } from '../src/lib/polymarket-intel.mjs';
 import { computeCommitCadence, computeMaintenanceScore, isValidRepoSlug } from '../src/lib/github-intel.mjs';
+import {
+  computeSolPrice,
+  parsePythLatest,
+  solPriceScale,
+  SOL_PRICE_DEFAULT_SYMBOLS,
+  SOL_PRICE_FEEDS
+} from '../src/lib/sol-price.mjs';
 import { swapTerminalUrlFor } from '../src/lib/routes.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -35,7 +43,8 @@ const PAID_ROUTES = [
   '/x402/smart-money',
   '/x402/web-extract',
   '/x402/polymarket-intel',
-  '/x402/github-intel'
+  '/x402/github-intel',
+  '/x402/sol-price'
 ];
 const LEGACY_ROUTES = ['/x402/perps-hedge', '/x402/pmamm-quote', '/x402/pq-audit', '/x402/swap-route', '/x402/token-safety'];
 const JUP_MINT = 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN';
@@ -74,7 +83,13 @@ function makeMockFetch(overrides = {}) {
   const fetchImpl = async (input, init = {}) => {
     const url = typeof input === 'string' ? input : input.url;
     const method = (init.method || 'GET').toUpperCase();
-    calls.push({ url, method, body: init.body ? JSON.parse(init.body) : null });
+    calls.push({
+      url,
+      method,
+      headers: init.headers || null,
+      body: init.body ? JSON.parse(init.body) : null,
+      signal: init.signal || null
+    });
 
     for (const [pattern, handler] of Object.entries(overrides)) {
       if (url.includes(pattern)) {
@@ -386,7 +401,7 @@ beforeEach(() => {
   resetAuditCache();
 });
 
-test('all five paid routes return 402 with dual-chain v2 PAYMENT-REQUIRED and v1 accepts', async () => {
+test('all paid routes return 402 with dual-chain v2 PAYMENT-REQUIRED and v1 accepts', async () => {
   const fetchImpl = makeMockFetch();
   for (const path of PAID_ROUTES) {
     const res = await handleRequest(request(path), {}, { fetchImpl });
@@ -469,7 +484,8 @@ test('exact prices per endpoint', async () => {
     '/x402/smart-money': '10000',
     '/x402/web-extract': '15000',
     '/x402/polymarket-intel': '20000',
-    '/x402/github-intel': '15000'
+    '/x402/github-intel': '15000',
+    '/x402/sol-price': '1000'
   });
 });
 
@@ -766,7 +782,7 @@ test('discovery manifest is a complete dual-chain v2 resource-server document', 
   assert.equal(body.payTo, CONFIG.payTo);
   assert.equal(body.facilitator, CONFIG.facilitator);
   assert.equal(body.feePayer, 'MockFeePayer111111111111111111111111111111');
-  assert.equal(body.resources.length, 11);
+  assert.equal(body.resources.length, 12);
   for (const resource of body.resources) {
     assert.equal(typeof resource, 'string');
     assert.ok(resource.startsWith(`${BASE}/x402/`));
@@ -782,9 +798,10 @@ test('discovery manifest is a complete dual-chain v2 resource-server document', 
     `${BASE}/x402/smart-money`,
     `${BASE}/x402/web-extract`,
     `${BASE}/x402/polymarket-intel`,
-    `${BASE}/x402/github-intel`
+    `${BASE}/x402/github-intel`,
+    `${BASE}/x402/sol-price`
   ]);
-  assert.equal(body.endpoints.length, 11);
+  assert.equal(body.endpoints.length, 12);
   for (const endpoint of body.endpoints) {
     assert.ok(endpoint.url.startsWith(BASE));
     assert.ok(endpoint.price.amountAtomic);
@@ -816,7 +833,7 @@ test('llms.txt is plain text with all endpoints and payment instructions', async
   for (const path of PAID_ROUTES) assert.ok(text.includes(path), path);
 });
 
-test('openapi.json is 3.1.0 with eleven paths plus /mcp and 402 headers', async () => {
+test('openapi.json is 3.1.0 with twelve paths plus /mcp and 402 headers', async () => {
   const res = await handleRequest(request('/openapi.json'), {}, { fetchImpl: makeMockFetch() });
   assert.equal(res.status, 200);
   const spec = await json(res);
@@ -842,7 +859,7 @@ test('openapi.json is 3.1.0 with eleven paths plus /mcp and 402 headers', async 
   assert.equal(spec.paths['/mcp'].post.security.length, 0);
 });
 
-test('health reports 11 endpoints, both networks, payTo and live feePayer', async () => {
+test('health reports 12 endpoints, both networks, payTo and live feePayer', async () => {
   const res = await handleRequest(request('/api/health'), {}, { fetchImpl: makeMockFetch() });
   assert.equal(res.status, 200);
   const body = await json(res);
@@ -853,8 +870,8 @@ test('health reports 11 endpoints, both networks, payTo and live feePayer', asyn
   assert.equal(body.payTo, CONFIG.payTo);
   assert.equal(body.facilitator, CONFIG.facilitator);
   assert.equal(body.feePayer, 'MockFeePayer111111111111111111111111111111');
-  assert.equal(body.endpoints, 11);
-  assert.equal(body.previews, 11);
+  assert.equal(body.endpoints, 12);
+  assert.equal(body.previews, 12);
 });
 
 test('landing page is HTML with all endpoints, both chains, prices, payTo and feePayer', async () => {
@@ -1150,12 +1167,12 @@ test('POST /mcp initialize returns MCP 2025-03-26 server info', async () => {
   assert.ok(body.result.capabilities.tools);
 });
 
-test('POST /mcp tools/list advertises all eleven tools with x402 URLs, dual-chain prices and schemas', async () => {
+test('POST /mcp tools/list advertises all twelve tools with x402 URLs, dual-chain prices and schemas', async () => {
   const res = await handleRequest(postRequest('/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/list' }), {}, { fetchImpl: makeMockFetch() });
   assert.equal(res.status, 200);
   const body = await json(res);
   const tools = body.result.tools;
-  assert.equal(tools.length, 11);
+  assert.equal(tools.length, 12);
   assert.deepEqual(tools.map((t) => t.name), [
     'perps_hedge',
     'pmamm_quote',
@@ -1167,7 +1184,8 @@ test('POST /mcp tools/list advertises all eleven tools with x402 URLs, dual-chai
     'smart_money',
     'web_extract',
     'polymarket_intel',
-    'github_intel'
+    'github_intel',
+    'sol_price'
   ]);
   const safety = tools.find((t) => t.name === 'token_safety');
   assert.equal(safety._meta['solquant/x402Url'], `${BASE}/x402/token-safety`);
@@ -1218,7 +1236,7 @@ test('POST /mcp tools/call explains the paid and preview URLs; ping and errors a
 test('discovery manifest lists Base USDC alongside Solana USDC in alsoAccepts', async () => {
   const res = await handleRequest(request('/.well-known/x402'), {}, { fetchImpl: makeMockFetch() });
   const body = await json(res);
-  assert.equal(body.endpointCount, 11);
+  assert.equal(body.endpointCount, 12);
   assert.ok(body.networks.includes(BASE_NETWORK));
   assert.ok(body.networks.includes(SOLANA_NETWORK));
   assert.equal(body.payToByChain.base, CONFIG.basePayTo);
@@ -1232,7 +1250,7 @@ test('discovery manifest lists Base USDC alongside Solana USDC in alsoAccepts', 
   assert.equal(sol.asset, CONFIG.asset);
   assert.equal(sol.payTo, CONFIG.payTo);
   assert.equal(body.mcp.url, `${BASE}/mcp`);
-  assert.equal(body.previews.length, 11);
+  assert.equal(body.previews.length, 12);
 });
 
 test('openapi + landing + health surface token-safety, /mcp and both chains', async () => {
@@ -1254,7 +1272,7 @@ test('openapi + landing + health surface token-safety, /mcp and both chains', as
   assert.ok(html.includes(CONFIG.baseAsset));
 
   const health = await json(await handleRequest(request('/api/health'), {}, { fetchImpl }));
-  assert.equal(health.endpoints, 11);
+  assert.equal(health.endpoints, 12);
   assert.equal(health.base.payTo, CONFIG.basePayTo);
   assert.equal(health.base.network, BASE_NETWORK);
   assert.equal(health.solana.payTo, CONFIG.payTo);
@@ -1722,7 +1740,7 @@ test('smart-money token mode with dead market data returns nulls plus warnings',
 
 /* ───────────────────────── v1.2 discovery + MCP + UI ───────────────────────── */
 
-test('all eleven paid routes return 402 with dual-chain v2 challenge and Bazaar schema', async () => {
+test('all twelve paid routes return 402 with dual-chain v2 challenge and Bazaar schema', async () => {
   const fetchImpl = makeMockFetch();
   for (const path of PAID_ROUTES) {
     const res = await handleRequest(request(path), {}, { fetchImpl });
@@ -1740,10 +1758,10 @@ test('all eleven paid routes return 402 with dual-chain v2 challenge and Bazaar 
   }
 });
 
-test('openapi covers all 11 paid paths with x-payment-info and correct 1.3.0 version', async () => {
+test('openapi covers all 12 paid paths with x-payment-info and correct 1.3.0 version', async () => {
   const spec = await json(await handleRequest(request('/openapi.json'), {}, { fetchImpl: makeMockFetch() }));
   assert.equal(spec.info.version, '1.3.0');
-  assert.equal(Object.keys(spec.paths).length, 12, '11 paid + /mcp');
+  assert.equal(Object.keys(spec.paths).length, 13, '12 paid + /mcp');
   for (const path of PAID_ROUTES) {
     const op = spec.paths[path].get;
     assert.ok(op, path);
@@ -1762,11 +1780,11 @@ test('openapi covers all 11 paid paths with x-payment-info and correct 1.3.0 ver
   assert.equal(spec.paths['/x402/wallet-risk'].get['x-payment-info'].price.amount, '0.008000');
 });
 
-test('discovery manifest lists all 11 endpoints, 11 previews and 11 MCP tools', async () => {
+test('discovery manifest lists all 12 endpoints, 12 previews and 12 MCP tools', async () => {
   const body = await json(await handleRequest(request('/.well-known/x402'), {}, { fetchImpl: makeMockFetch() }));
-  assert.equal(body.endpointCount, 11);
-  assert.equal(body.resources.length, 11);
-  assert.equal(body.previews.length, 11);
+  assert.equal(body.endpointCount, 12);
+  assert.equal(body.resources.length, 12);
+  assert.equal(body.previews.length, 12);
   assert.deepEqual(body.mcp.tools, [
     'perps_hedge',
     'pmamm_quote',
@@ -1778,7 +1796,8 @@ test('discovery manifest lists all 11 endpoints, 11 previews and 11 MCP tools', 
     'smart_money',
     'web_extract',
     'polymarket_intel',
-    'github_intel'
+    'github_intel',
+    'sol_price'
   ]);
   const ids = body.endpoints.map((e) => e.id);
   assert.ok(ids.includes('token-verdict'));
@@ -1796,7 +1815,7 @@ test('discovery manifest lists all 11 endpoints, 11 previews and 11 MCP tools', 
 test('MCP tools/list advertises token_verdict, wallet_risk, smart_money with correct schemas and prices', async () => {
   const body = await json(await handleRequest(postRequest('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }), {}, { fetchImpl: makeMockFetch() }));
   const tools = Object.fromEntries(body.result.tools.map((t) => [t.name, t]));
-  assert.equal(body.result.tools.length, 11);
+  assert.equal(body.result.tools.length, 12);
 
   assert.equal(tools.token_verdict._meta['solquant/x402Url'], `${BASE}/x402/token-verdict`);
   assert.equal(tools.token_verdict._meta['solquant/previewUrl'], `${BASE}/preview/token-verdict`);
@@ -1836,7 +1855,7 @@ test('MCP tools/call resolves each new tool to its paid + preview URLs', async (
   }
 });
 
-test('landing page, llms.txt and health surface all 11 endpoints and both chains', async () => {
+test('landing page, llms.txt and health surface all 12 endpoints and both chains', async () => {
   const fetchImpl = makeMockFetch();
   const html = await (await handleRequest(request('/'), {}, { fetchImpl })).text();
   for (const path of PAID_ROUTES) assert.ok(html.includes(path), path);
@@ -1844,17 +1863,17 @@ test('landing page, llms.txt and health surface all 11 endpoints and both chains
     assert.ok(html.includes(preview), preview);
   }
   assert.ok(html.includes('$0.008'));
-  assert.ok(html.includes('11 production endpoints'));
+  assert.ok(html.includes('12 production endpoints'));
 
   const llms = await (await handleRequest(request('/llms.txt'), {}, { fetchImpl })).text();
-  assert.match(llms, /## Paid endpoints \(11\)/);
+  assert.match(llms, /## Paid endpoints \(12\)/);
   for (const path of PAID_ROUTES) assert.ok(llms.includes(path), path);
   for (const tool of ['token_verdict', 'wallet_risk', 'smart_money']) assert.ok(llms.includes(tool), tool);
 
   const health = await json(await handleRequest(request('/api/health'), {}, { fetchImpl }));
   assert.equal(health.version, '1.3.0');
-  assert.equal(health.endpoints, 11);
-  assert.equal(health.previews, 11);
+  assert.equal(health.endpoints, 12);
+  assert.equal(health.previews, 12);
 });
 
 test('the three new previews are free, marked preview:true and never call the facilitator', async () => {
@@ -2575,13 +2594,13 @@ test('v1.3 discovery, OpenAPI, llms.txt and landing surface the three new endpoi
   for (const needle of ['/x402/web-extract', '/x402/polymarket-intel', '/x402/github-intel', 'web_extract', 'polymarket_intel', 'github_intel']) {
     assert.ok(llms.includes(needle), needle);
   }
-  assert.match(llms, /## Paid endpoints \(11\)/);
+  assert.match(llms, /## Paid endpoints \(12\)/);
 
   const html = await (await handleRequest(request('/'), {}, { fetchImpl })).text();
   for (const needle of ['/x402/web-extract', '/x402/polymarket-intel', '/x402/github-intel', '/preview/web-extract', '/preview/polymarket-intel', '/preview/github-intel']) {
     assert.ok(html.includes(needle), needle);
   }
-  assert.ok(html.includes('11 production endpoints'));
+  assert.ok(html.includes('12 production endpoints'));
 });
 
 test('MCP advertises and resolves the three new agent-utility tools', async () => {
@@ -2589,7 +2608,7 @@ test('MCP advertises and resolves the three new agent-utility tools', async () =
     await handleRequest(postRequest('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }), {}, { fetchImpl: makeMockFetch() })
   );
   const tools = Object.fromEntries(list.result.tools.map((tool) => [tool.name, tool]));
-  assert.equal(list.result.tools.length, 11);
+  assert.equal(list.result.tools.length, 12);
   for (const [name, route, price] of [
     ['web_extract', 'web-extract', '15000'],
     ['polymarket_intel', 'polymarket-intel', '20000'],
@@ -2621,21 +2640,987 @@ test('MCP advertises and resolves the three new agent-utility tools', async () =
   }
 });
 
+/* ───────────── v1.3 live crypto price oracle: /x402/sol-price ───────────── */
+
+function pythFixtureHandler({ url }) {
+  const ids = new URL(url).searchParams.getAll('ids[]');
+  const byId = {
+    [SOL_PRICE_FEEDS.SOL]: { price: '15025000000', conf: '5000000', expo: -8, publish_time: 1797465600 },
+    [SOL_PRICE_FEEDS.BTC]: { price: '9500050000000', conf: '1250000000', expo: -8, publish_time: 1797465601 },
+    [SOL_PRICE_FEEDS.ETH]: { price: '300125000000', conf: '100000000', expo: -8, publish_time: 1797465602 },
+    [SOL_PRICE_FEEDS.JUP]: { price: '20162900', conf: '50000', expo: -8, publish_time: 1797465603 },
+    [SOL_PRICE_FEEDS.BONK]: { price: '197', conf: '2', expo: -8, publish_time: 1797465604 },
+    [SOL_PRICE_FEEDS.WIF]: { price: '11761400', conf: '30000', expo: -8, publish_time: 1797465605 },
+    [SOL_PRICE_FEEDS.USDC]: { price: '99962500', conf: '1000', expo: -8, publish_time: 1797465606 },
+    [SOL_PRICE_FEEDS.LINK]: { price: '763000000', conf: '1000000', expo: -8, publish_time: 1797465607 },
+    [SOL_PRICE_FEEDS.ARB]: { price: '10667400', conf: '50000', expo: -8, publish_time: 1797465608 },
+    [SOL_PRICE_FEEDS.AVAX]: { price: '605000000', conf: '1000000', expo: -8, publish_time: 1797465609 }
+  };
+  return {
+    body: {
+      parsed: ids
+        .map((id) => ({ id, price: byId[id.toLowerCase()] }))
+        .filter((row) => row.price)
+    }
+  };
+}
+
+const KRAKEN_TICKER = {
+  SOLUSD: {
+    a: ['150.30', '1', '1.00000000'],
+    b: ['150.20', '1', '1.00000000'],
+    c: ['150.25', '1.00000000'],
+    v: ['1000000.0', '5000000.0'],
+    p: ['149.0', '149.0'],
+    o: '144.19'
+  },
+  XXBTZUSD: {
+    a: ['95001.0', '1', '1.00000000'],
+    b: ['95000.0', '1', '1.00000000'],
+    c: ['95000.5', '1.00000000'],
+    v: ['20000.0', '20000.0'],
+    p: ['94000.0', '94000.0'],
+    o: '93000.0'
+  },
+  XETHZUSD: {
+    a: ['3001.5', '1', '1.00000000'],
+    b: ['3001.0', '1', '1.00000000'],
+    c: ['3001.25', '1.00000000'],
+    v: ['100000.0', '100000.0'],
+    p: ['3010.0', '3010.0'],
+    o: '3037.5'
+  },
+  JUPUSD: {
+    a: ['0.202', '1', '1.00000000'],
+    b: ['0.201', '1', '1.00000000'],
+    c: ['0.201629', '1.00000000'],
+    v: ['1000000.0', '1000000.0'],
+    p: ['0.2', '0.2'],
+    o: '0.195'
+  },
+  BONKUSD: {
+    a: ['0.00000198', '1', '1.00000000'],
+    b: ['0.00000196', '1', '1.00000000'],
+    c: ['0.00000197', '1.00000000'],
+    v: ['1000000000.0', '1000000000.0'],
+    p: ['0.00000195', '0.00000195'],
+    o: '0.0000018'
+  },
+  WIFUSD: {
+    a: ['0.1177', '1', '1.00000000'],
+    b: ['0.1175', '1', '1.00000000'],
+    c: ['0.117614', '1.00000000'],
+    v: ['500000.0', '500000.0'],
+    p: ['0.116', '0.116'],
+    o: '0.12'
+  },
+  USDCUSD: {
+    a: ['0.9997', '1', '1.00000000'],
+    b: ['0.9995', '1', '1.00000000'],
+    c: ['0.999625', '1.00000000'],
+    v: ['1000000.0', '1000000.0'],
+    p: ['0.9996', '0.9996'],
+    o: '0.9995'
+  },
+  LINKUSD: {
+    a: ['7.64', '1', '1.00000000'],
+    b: ['7.62', '1', '1.00000000'],
+    c: ['7.63', '1.00000000'],
+    v: ['100000.0', '100000.0'],
+    p: ['7.5', '7.5'],
+    o: '7.4'
+  },
+  ARBUSD: {
+    a: ['0.107', '1', '1.00000000'],
+    b: ['0.106', '1', '1.00000000'],
+    c: ['0.106674', '1.00000000'],
+    v: ['200000.0', '200000.0'],
+    p: ['0.105', '0.105'],
+    o: '0.103'
+  },
+  AVAXUSD: {
+    a: ['6.06', '1', '1.00000000'],
+    b: ['6.04', '1', '1.00000000'],
+    c: ['6.05', '1.00000000'],
+    v: ['300000.0', '300000.0'],
+    p: ['6.0', '6.0'],
+    o: '6.1'
+  }
+};
+
+const KRAKEN_REQUEST_TO_RESULT = {
+  SOLUSD: 'SOLUSD',
+  XBTUSD: 'XXBTZUSD',
+  ETHUSD: 'XETHZUSD',
+  JUPUSD: 'JUPUSD',
+  BONKUSD: 'BONKUSD',
+  WIFUSD: 'WIFUSD',
+  USDCUSD: 'USDCUSD',
+  LINKUSD: 'LINKUSD',
+  ARBUSD: 'ARBUSD',
+  AVAXUSD: 'AVAXUSD'
+};
+
+function krakenFixtureHandler({ url }) {
+  const parsed = new URL(url);
+  const rawPairs = parsed.searchParams.get('pair');
+  const pairs = rawPairs ? rawPairs.split(',').map((pair) => pair.trim()).filter(Boolean) : [];
+  const result = {};
+  for (const pair of pairs) {
+    const key = KRAKEN_REQUEST_TO_RESULT[pair];
+    if (key && KRAKEN_TICKER[key]) result[key] = KRAKEN_TICKER[key];
+  }
+  return { body: { error: [], result } };
+}
+
+function krakenAliasFixtureHandler() {
+  return {
+    body: {
+      error: [],
+      result: {
+        SOLUSD: KRAKEN_TICKER.SOLUSD,
+        XBTUSD: KRAKEN_TICKER.XXBTZUSD,
+        ETHUSD: KRAKEN_TICKER.XETHZUSD
+      }
+    }
+  };
+}
+
+const HYPERLIQUID_ALL_MIDS = {
+  SOL: '150.25',
+  BTC: '95000.5',
+  ETH: '3001.25',
+  JUP: '0.201629',
+  kBONK: '0.00197',
+  WIF: '0.117614',
+  LINK: '7.63',
+  ARB: '0.106674',
+  AVAX: '6.05'
+};
+
+function hyperliquidFixtureHandler() {
+  return { body: HYPERLIQUID_ALL_MIDS };
+}
+
+function coingeckoFixtureHandler() {
+  return {
+    body: {
+      solana: { usd: 58.14, usd_24h_change: 9.19, last_updated_at: 1797528534 },
+      bitcoin: { usd: 46223, usd_24h_change: 7.89, last_updated_at: 1797528523 },
+      ethereum: { usd: 1497.22, usd_24h_change: -1.24, last_updated_at: 1797528523 },
+      'jupiter-exchange-solana': { usd: 0.2, usd_24h_change: 3.5, last_updated_at: 1797528530 },
+      bonk: { usd: 0.00000197, usd_24h_change: 8.1, last_updated_at: 1797528531 },
+      dogwifcoin: { usd: 0.117614, usd_24h_change: -2.4, last_updated_at: 1797528532 },
+      'usd-coin': { usd: 0.999625, usd_24h_change: 0.01, last_updated_at: 1797528533 },
+      chainlink: { usd: 7.63, usd_24h_change: 1.9, last_updated_at: 1797528534 },
+      arbitrum: { usd: 0.106674, usd_24h_change: 2.8, last_updated_at: 1797528535 },
+      'avalanche-2': { usd: 6.05, usd_24h_change: -0.7, last_updated_at: 1797528536 }
+    }
+  };
+}
+
+test('sol-price GET and HEAD return 402 with 1000 atomic on both chains and the Bazaar symbols schema', async () => {
+  for (const method of ['GET', 'HEAD']) {
+    const fetchImpl = makeMockFetch();
+    const res = await handleRequest(request('/x402/sol-price', {}, method), {}, { fetchImpl });
+    assert.equal(res.status, 402, method);
+    const header = res.headers.get('PAYMENT-REQUIRED');
+    assert.ok(header && header.length > 50, `${method} PAYMENT-REQUIRED header`);
+    const decoded = JSON.parse(base64DecodeUtf8(header));
+    assert.equal(decoded.accepts[0].network, SOLANA_NETWORK, method);
+    assert.equal(decoded.accepts[0].amount, '1000', method);
+    assert.equal(decoded.accepts[1].network, BASE_NETWORK, method);
+    assert.equal(decoded.accepts[1].amount, '1000', method);
+    assert.equal(decoded.extensions.bazaar.info.input.queryParams.symbols, 'SOL,BTC,ETH,JUP,BONK,WIF');
+
+    const raw = await res.text();
+    if (method === 'HEAD') {
+      assert.equal(raw, '', 'HEAD must not carry a response body');
+    } else {
+      const body = JSON.parse(raw);
+      assert.equal(body.accepts[0].network, BASE_NETWORK);
+      assert.equal(body.accepts[0].amount, '1000');
+      assert.equal(body.accepts[1].network, SOLANA_NETWORK);
+      assert.equal(body.accepts[1].amount, '1000');
+      assert.equal(body.accepts[2].maxAmountRequired, '1000');
+      assert.equal(body.accepts[3].maxAmountRequired, '1000');
+    }
+    assert.ok(!fetchImpl.calls.some((call) => call.url.endsWith('/verify') || call.url.endsWith('/settle')));
+  }
+});
+
+test('sol-price appears in discovery, OpenAPI, llms.txt and the landing page with 12 routes/tools and $0.001 min price', async () => {
+  const fetchImpl = makeMockFetch();
+  const manifest = await json(await handleRequest(request('/.well-known/x402'), {}, { fetchImpl }));
+  assert.equal(manifest.endpointCount, 12);
+  assert.equal(manifest.resources.length, 12);
+  assert.equal(manifest.previews.length, 12);
+  assert.equal(manifest.mcp.tools.length, 12);
+  assert.equal(manifest.minPrice.amountAtomic, '1000');
+  assert.equal(manifest.minPrice.amountUsd, '$0.001');
+  const endpoint = manifest.endpoints.find((entry) => entry.id === 'sol-price');
+  assert.ok(endpoint);
+  assert.equal(endpoint.price.amountAtomic, '1000');
+  assert.equal(endpoint.price.amountUsd, '$0.001');
+  assert.equal(endpoint.previewUrl, `${BASE}/preview/sol-price`);
+  assert.ok(manifest.mcp.tools.includes('sol_price'));
+
+  const spec = await json(await handleRequest(request('/openapi.json'), {}, { fetchImpl }));
+  assert.equal(spec.paths['/x402/sol-price'].get['x-payment-info'].price.amount, '0.001000');
+  assert.equal(spec['x-x402'].minPrice.amountAtomic, '1000');
+  assert.equal(spec['x-x402'].minPrice.amountUsd, '$0.001');
+  assert.deepEqual(
+    spec.paths['/x402/sol-price'].get.parameters.map((parameter) => parameter.name),
+    ['symbols']
+  );
+
+  const llms = await (await handleRequest(request('/llms.txt'), {}, { fetchImpl })).text();
+  for (const needle of [
+    '/x402/sol-price',
+    'sol_price',
+    '/preview/sol-price',
+    '## Paid endpoints (12)',
+    'Minimum price: $0.001 USDC (1000 atomic).',
+    'Kraken Spot',
+    'Hyperliquid Info'
+  ]) {
+    assert.ok(llms.includes(needle), needle);
+  }
+  const html = await (await handleRequest(request('/'), {}, { fetchImpl })).text();
+  for (const needle of [
+    '/x402/sol-price',
+    '/preview/sol-price',
+    '12 production endpoints from $0.001 USDC',
+    '12 MCP tools',
+    '$0.001 USDC (1000 atomic)',
+    'Kraken Spot/Hyperliquid/CoinGecko/Pyth'
+  ]) {
+    assert.ok(html.includes(needle), needle);
+  }
+});
+
+test('sol-price validates symbols before payment and rejects malformed or unsupported tickers', async () => {
+  const fetchImpl = makeMockFetch();
+  const tooMany = Array.from({ length: 11 }, (_, index) => (index % 2 ? 'BTC' : 'SOL')).join(',');
+  for (const query of [
+    `symbols=${tooMany}`,
+    'symbols=SOL,BTC-USD',
+    'symbols=SOL,,BTC',
+    'symbols=SOL,DOGE',
+    'symbols=SOL,__proto__',
+    'symbols=SOL,constructor',
+    'symbols=%20'
+  ]) {
+    const res = await handleRequest(request(`/x402/sol-price?${query}`), {}, { fetchImpl });
+    assert.equal(res.status, 400, query);
+    assert.equal((await json(res)).field, 'symbols', query);
+  }
+  assert.equal(fetchImpl.calls.length, 0, 'invalid symbols never touch a provider or facilitator');
+
+  const directFetch = makeMockFetch();
+  await assert.rejects(
+    computeSolPrice({ symbols: 'SOL,DOGE' }, { fetchImpl: directFetch }),
+    /Unsupported symbol: DOGE/
+  );
+  assert.equal(directFetch.calls.length, 0, 'direct handler validation runs before any provider fetch');
+
+  const allTen = await handleRequest(
+    request('/x402/sol-price?symbols=SOL,BTC,ETH,JUP,BONK,WIF,USDC,LINK,ARB,AVAX'),
+    {},
+    { fetchImpl: makeMockFetch() }
+  );
+  assert.equal(allTen.status, 402);
+
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const normalizedFetch = makeMockFetch({ 'api.kraken.com': krakenFixtureHandler });
+  const normalized = await handleRequest(
+    request('/x402/sol-price?symbols=sol,%20btc,SOL', { 'PAYMENT-SIGNATURE': payload }),
+    {},
+    { fetchImpl: normalizedFetch }
+  );
+  assert.equal(normalized.status, 200);
+  assert.deepEqual(Object.keys((await json(normalized)).prices), ['SOL', 'BTC']);
+});
+
+test('sol-price primary Kraken Spot Ticker returns price, confidence, 24h change, quote volume and publish time', async () => {
+  const fetchImpl = makeMockFetch({ 'api.kraken.com': krakenFixtureHandler });
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const before = Math.floor(Date.now() / 1000);
+  const res = await handleRequest(
+    request('/x402/sol-price?symbols=SOL,BTC,ETH', { 'PAYMENT-SIGNATURE': payload }),
+    {},
+    { fetchImpl }
+  );
+  const after = Math.floor(Date.now() / 1000);
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.ok, true);
+  assert.equal(body.x402Ping, true);
+  assert.equal(body.source, 'kraken');
+  assert.equal(body.prices.SOL.priceUsd, 150.25);
+  assert.equal(body.prices.SOL.confUsd, 0.05);
+  assert.ok(Number.isInteger(body.prices.SOL.publishTime));
+  assert.ok(body.prices.SOL.publishTime >= before && body.prices.SOL.publishTime <= after);
+  assert.equal(body.prices.SOL.change24hPct, 4.20279);
+  assert.equal(body.prices.SOL.quoteVolume24h, 745000000);
+  assert.equal(body.prices.BTC.priceUsd, 95000.5);
+  assert.equal(body.prices.BTC.confUsd, 0.5);
+  assert.equal(body.prices.BTC.change24hPct, 2.15108);
+  assert.equal(body.prices.BTC.quoteVolume24h, 1880000000);
+  assert.equal(body.prices.ETH.priceUsd, 3001.25);
+  assert.equal(body.prices.ETH.confUsd, 0.25);
+  assert.equal(body.prices.ETH.change24hPct, -1.19342);
+  assert.equal(body.prices.ETH.quoteVolume24h, 301000000);
+  assert.deepEqual(body.warnings, []);
+  assert.equal(body.payment.amountAtomic, '1000');
+  const krakenCall = fetchImpl.calls.find((call) => call.url.includes('api.kraken.com'));
+  assert.equal(krakenCall.method, 'GET');
+  assert.equal(new URL(krakenCall.url).pathname, '/0/public/Ticker');
+  assert.equal(new URL(krakenCall.url).searchParams.get('pair'), 'SOLUSD,XBTUSD,ETHUSD');
+  assert.ok(krakenCall.signal instanceof AbortSignal);
+  assert.ok(
+    !fetchImpl.calls.some(
+      (call) =>
+        call.url.includes('api.hyperliquid.xyz') ||
+        call.url.includes('api.coingecko.com') ||
+        call.url.includes('hermes.pyth.network')
+    )
+  );
+
+  const sparseFetch = makeMockFetch({
+    'api.kraken.com': () => ({
+      body: { error: [], result: { SOLUSD: { c: ['150.25'] } } }
+    })
+  });
+  const sparse = await json(
+    await handleRequest(
+      request('/x402/sol-price?symbols=SOL', { 'PAYMENT-SIGNATURE': payload }),
+      {},
+      { fetchImpl: sparseFetch }
+    )
+  );
+  assert.equal(sparse.source, 'kraken');
+  assert.equal(sparse.prices.SOL.priceUsd, 150.25);
+  assert.ok(Number.isInteger(sparse.prices.SOL.publishTime));
+  assert.equal(sparse.prices.SOL.confUsd, null);
+  assert.equal(sparse.prices.SOL.change24hPct, null);
+  assert.equal(sparse.prices.SOL.quoteVolume24h, null);
+});
+
+test('sol-price Kraken maps all ten symbols and accepts XBTUSD/ETHUSD response aliases', async () => {
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const allFetch = makeMockFetch({ 'api.kraken.com': krakenFixtureHandler });
+  const allRes = await handleRequest(
+    request('/x402/sol-price?symbols=SOL,BTC,ETH,JUP,BONK,WIF,USDC,LINK,ARB,AVAX', {
+      'PAYMENT-SIGNATURE': payload
+    }),
+    {},
+    { fetchImpl: allFetch }
+  );
+  assert.equal(allRes.status, 200);
+  const allBody = await json(allRes);
+  assert.equal(allBody.source, 'kraken');
+  assert.deepEqual(Object.keys(allBody.prices), [
+    'SOL',
+    'BTC',
+    'ETH',
+    'JUP',
+    'BONK',
+    'WIF',
+    'USDC',
+    'LINK',
+    'ARB',
+    'AVAX'
+  ]);
+  assert.equal(allBody.prices.JUP.priceUsd, 0.201629);
+  assert.equal(allBody.prices.BONK.priceUsd, 0.00000197);
+  assert.equal(allBody.prices.WIF.priceUsd, 0.117614);
+  assert.equal(allBody.prices.USDC.priceUsd, 0.999625);
+  assert.equal(allBody.prices.LINK.priceUsd, 7.63);
+  assert.equal(allBody.prices.ARB.priceUsd, 0.106674);
+  assert.equal(allBody.prices.AVAX.priceUsd, 6.05);
+  const krakenCall = allFetch.calls.find((call) => call.url.includes('api.kraken.com'));
+  assert.equal(
+    new URL(krakenCall.url).searchParams.get('pair'),
+    'SOLUSD,XBTUSD,ETHUSD,JUPUSD,BONKUSD,WIFUSD,USDCUSD,LINKUSD,ARBUSD,AVAXUSD'
+  );
+
+  const aliasFetch = makeMockFetch({ 'api.kraken.com': krakenAliasFixtureHandler });
+  const aliasRes = await handleRequest(
+    request('/x402/sol-price?symbols=BTC,ETH', { 'PAYMENT-SIGNATURE': payload }),
+    {},
+    { fetchImpl: aliasFetch }
+  );
+  assert.equal(aliasRes.status, 200);
+  const aliasBody = await json(aliasRes);
+  assert.equal(aliasBody.source, 'kraken');
+  assert.equal(aliasBody.prices.BTC.priceUsd, 95000.5);
+  assert.equal(aliasBody.prices.ETH.priceUsd, 3001.25);
+});
+
+test('sol-price rounds Kraken bid/ask confidence to avoid binary float drift', async () => {
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const fetchImpl = makeMockFetch({
+    'api.kraken.com': () => ({
+      body: {
+        error: [],
+        result: {
+          XXBTZUSD: {
+            a: ['46147.0'],
+            b: ['46146.9'],
+            c: ['46146.95'],
+            v: ['1', '2'],
+            p: ['1', '2'],
+            o: '46146.9'
+          }
+        }
+      }
+    })
+  });
+  const res = await handleRequest(
+    request('/x402/sol-price?symbols=BTC', { 'PAYMENT-SIGNATURE': payload }),
+    {},
+    { fetchImpl }
+  );
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.source, 'kraken');
+  assert.equal(body.prices.BTC.priceUsd, 46146.95);
+  assert.equal(body.prices.BTC.confUsd, 0.05);
+});
+
+test('sol-price Kraken rejects provider errors, partial results and inverted bid/ask without mixing sources', async () => {
+  const payload = base64Json({ x402Version: 2, payload: {} });
+
+  const errorFetch = makeMockFetch({
+    'api.kraken.com': () => ({
+      body: { error: ['EQuery:Unknown asset pair'], result: {} }
+    }),
+    'api.hyperliquid.xyz': hyperliquidFixtureHandler
+  });
+  const errorBody = await json(
+    await handleRequest(
+      request('/x402/sol-price?symbols=SOL,BTC', { 'PAYMENT-SIGNATURE': payload }),
+      {},
+      { fetchImpl: errorFetch }
+    )
+  );
+  assert.equal(errorBody.source, 'hyperliquid');
+  assert.ok(
+    errorBody.warnings.some((warning) =>
+      warning.includes('KRAKEN_UNAVAILABLE: EQuery:Unknown asset pair')
+    )
+  );
+  assert.equal(errorBody.prices.SOL.confUsd, null);
+
+  const partialFetch = makeMockFetch({
+    'api.kraken.com': () => ({
+      body: { error: [], result: { SOLUSD: KRAKEN_TICKER.SOLUSD } }
+    }),
+    'api.hyperliquid.xyz': hyperliquidFixtureHandler
+  });
+  const partialBody = await json(
+    await handleRequest(
+      request('/x402/sol-price?symbols=SOL,BTC', { 'PAYMENT-SIGNATURE': payload }),
+      {},
+      { fetchImpl: partialFetch }
+    )
+  );
+  assert.equal(partialBody.source, 'hyperliquid');
+  assert.ok(
+    partialBody.warnings.some((warning) => warning.includes('KRAKEN_UNAVAILABLE: missing BTC'))
+  );
+
+  const invertedFetch = makeMockFetch({
+    'api.kraken.com': () => ({
+      body: {
+        error: [],
+        result: {
+          SOLUSD: {
+            a: ['149.0'],
+            b: ['150.0'],
+            c: ['150.25'],
+            v: ['1', '2'],
+            p: ['3', '4'],
+            o: '150.0'
+          }
+        }
+      }
+    })
+  });
+  const invertedBody = await json(
+    await handleRequest(
+      request('/x402/sol-price?symbols=SOL', { 'PAYMENT-SIGNATURE': payload }),
+      {},
+      { fetchImpl: invertedFetch }
+    )
+  );
+  assert.equal(invertedBody.source, 'kraken');
+  assert.equal(invertedBody.prices.SOL.priceUsd, 150.25);
+  assert.equal(invertedBody.prices.SOL.confUsd, null);
+  assert.equal(invertedBody.prices.SOL.quoteVolume24h, 8);
+  assert.equal(invertedBody.prices.SOL.change24hPct, 0.166667);
+});
+
+test('sol-price Hyperliquid secondary serves non-USDC symbols and converts kBONK / 1000', async () => {
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const fetchImpl = makeMockFetch({
+    'api.kraken.com': () => ({ status: 403, body: { error: ['restricted'] } }),
+    'api.hyperliquid.xyz': hyperliquidFixtureHandler
+  });
+  const res = await handleRequest(
+    request('/x402/sol-price?symbols=SOL,BTC,ETH,JUP,BONK,WIF,LINK,ARB,AVAX', {
+      'PAYMENT-SIGNATURE': payload
+    }),
+    {},
+    { fetchImpl }
+  );
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.ok, true);
+  assert.equal(body.x402Ping, true);
+  assert.equal(body.source, 'hyperliquid');
+  assert.deepEqual(Object.keys(body.prices), [
+    'SOL',
+    'BTC',
+    'ETH',
+    'JUP',
+    'BONK',
+    'WIF',
+    'LINK',
+    'ARB',
+    'AVAX'
+  ]);
+  assert.equal(body.prices.SOL.priceUsd, 150.25);
+  assert.equal(body.prices.BTC.priceUsd, 95000.5);
+  assert.equal(body.prices.BONK.priceUsd, 0.00000197);
+  assert.equal(body.prices.BONK.confUsd, null);
+  assert.equal(body.prices.BONK.publishTime, null);
+  assert.equal(body.prices.BONK.change24hPct, null);
+  assert.equal(body.prices.BONK.quoteVolume24h, null);
+  assert.ok(body.warnings.some((warning) => warning.startsWith('KRAKEN_UNAVAILABLE')));
+  assert.ok(!body.warnings.some((warning) => warning.startsWith('HYPERLIQUID_UNAVAILABLE')));
+  const hlCall = fetchImpl.calls.find((call) => call.url.includes('api.hyperliquid.xyz'));
+  assert.equal(hlCall.url, 'https://api.hyperliquid.xyz/info');
+  assert.equal(hlCall.method, 'POST');
+  assert.deepEqual(hlCall.body, { type: 'allMids' });
+  assert.equal(new Headers(hlCall.headers).get('content-type'), 'application/json');
+  assert.ok(hlCall.signal instanceof AbortSignal);
+  assert.ok(
+    !fetchImpl.calls.some(
+      (call) =>
+        call.url.includes('api.coingecko.com') || call.url.includes('hermes.pyth.network')
+    )
+  );
+});
+
+test('sol-price Hyperliquid never fabricates USDC and falls through to CoinGecko', async () => {
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const fetchImpl = makeMockFetch({
+    'api.kraken.com': () => ({ status: 403, body: { error: ['restricted'] } }),
+    'api.hyperliquid.xyz': hyperliquidFixtureHandler,
+    'api.coingecko.com/api/v3/simple/price': coingeckoFixtureHandler
+  });
+  const res = await handleRequest(
+    request('/x402/sol-price?symbols=SOL,USDC', { 'PAYMENT-SIGNATURE': payload }),
+    {},
+    { fetchImpl }
+  );
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.source, 'coingecko');
+  assert.equal(body.prices.SOL.priceUsd, 58.14);
+  assert.equal(body.prices.USDC.priceUsd, 0.999625);
+  assert.ok(body.warnings.some((warning) => warning.startsWith('KRAKEN_UNAVAILABLE')));
+  assert.ok(
+    body.warnings.some((warning) => warning.includes('HYPERLIQUID_UNAVAILABLE: missing USDC'))
+  );
+  assert.ok(!body.warnings.some((warning) => warning.startsWith('COINGECKO_UNAVAILABLE')));
+  const coingeckoCall = fetchImpl.calls.find((call) => call.url.includes('api.coingecko.com'));
+  assert.ok(coingeckoCall.url.includes('ids=solana,usd-coin'));
+  assert.ok(!fetchImpl.calls.some((call) => call.url.includes('hermes.pyth.network')));
+});
+
+test('sol-price Pyth parser converts mantissa/exponent and flags missing feeds', () => {
+  assert.equal(solPriceScale('15025000000', -8), 150.25);
+  assert.equal(solPriceScale('1250000000', -8), 12.5);
+  assert.equal(solPriceScale('12345', 2), 1234500);
+  assert.equal(solPriceScale('12345', -4), 1.2345);
+  assert.equal(solPriceScale(true, -8), null);
+  assert.equal(solPriceScale('not-a-number', -8), null);
+  assert.equal(solPriceScale('12345', 1.5), null);
+  assert.equal(solPriceScale('12345', 19), null);
+
+  const { prices, missing } = parsePythLatest(
+    {
+      parsed: [
+        {
+          id: `0x${SOL_PRICE_FEEDS.SOL}`,
+          price: { price: '15025000000', conf: '5000000', expo: -8, publish_time: 1797465600 }
+        },
+        {
+          id: SOL_PRICE_FEEDS.BTC,
+          price: { price: '0', conf: '1', expo: -8, publish_time: 1797465601 }
+        },
+        {
+          id: SOL_PRICE_FEEDS.ETH,
+          price: { price: '300125000000', conf: '-1', expo: -8, publish_time: 1797465602000 }
+        }
+      ]
+    },
+    ['SOL', 'BTC', 'ETH', 'USDC', '__proto__']
+  );
+  assert.equal(prices.SOL.priceUsd, 150.25);
+  assert.equal(prices.SOL.confUsd, 0.05);
+  assert.equal(prices.SOL.publishTime, 1797465600);
+  assert.equal(prices.ETH.priceUsd, 3001.25);
+  assert.equal(prices.ETH.confUsd, null);
+  assert.equal(prices.ETH.publishTime, 1797465602);
+  assert.equal(prices.BTC, undefined, 'zero prices are never returned');
+  assert.deepEqual(missing, ['BTC', 'USDC', '__PROTO__']);
+  assert.equal(Object.hasOwn(prices, '__PROTO__'), false);
+  assert.deepEqual(SOL_PRICE_DEFAULT_SYMBOLS, ['SOL', 'BTC', 'ETH', 'JUP', 'BONK', 'WIF']);
+});
+
+test('sol-price uses canonical mainnet Pyth price feed IDs for all ten symbols', () => {
+  assert.deepEqual(SOL_PRICE_FEEDS, {
+    SOL: 'ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d',
+    BTC: 'e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43',
+    ETH: 'ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace',
+    JUP: '0a0408d619e9380abad35060f9192039ed5042fa6f82301d0e48bb52be830996',
+    BONK: '72b021217ca3fe68922a19aaf990109cb9d84e9ad004b4d2025ad6f529314419',
+    WIF: '4ca4beeca86f0d164160323817a4e42b10010a724c2217c6ee41b54cd4cc61fc',
+    USDC: 'eaa020c61cc479712813461ce153894a96a6c00b21ed0cfc2798d1f9a9e9c94a',
+    LINK: '8ac0c70fff57e9aefdf5edf44b51d62c2d433653cbb2cf5cc06bb115af04d221',
+    ARB: '3fa4252848f9f0a1480be62745a4629d9eb1322aebab8a791e344b3b9c1adcf5',
+    AVAX: '93da3352f9f1d105fdfe4971cfa80e9dd777bfc5d0f683ebb6e1294b92137bb7'
+  });
+});
+
+test('sol-price waterfall is Kraken Spot -> Hyperliquid -> CoinGecko -> Pyth Hermes', async () => {
+  const payload = base64Json({ x402Version: 2, payload: {} });
+
+  const coingeckoFetch = makeMockFetch({
+    'api.kraken.com': () => ({ status: 403, body: { error: ['restricted'] } }),
+    'api.hyperliquid.xyz': () => ({ status: 500, body: { error: 'down' } }),
+    'api.coingecko.com/api/v3/simple/price': coingeckoFixtureHandler
+  });
+  const coingeckoBody = await json(
+    await handleRequest(
+      request('/x402/sol-price?symbols=SOL,BTC', { 'PAYMENT-SIGNATURE': payload }),
+      {},
+      { fetchImpl: coingeckoFetch }
+    )
+  );
+  assert.equal(coingeckoBody.source, 'coingecko');
+  assert.equal(coingeckoBody.prices.SOL.priceUsd, 58.14);
+  assert.equal(coingeckoBody.prices.SOL.confUsd, null);
+  assert.equal(coingeckoBody.prices.SOL.publishTime, 1797528534);
+  assert.equal(coingeckoBody.prices.SOL.change24hPct, 9.19);
+  assert.equal(coingeckoBody.prices.SOL.quoteVolume24h, null);
+  assert.equal(coingeckoBody.prices.BTC.priceUsd, 46223);
+  assert.ok(coingeckoBody.warnings.some((warning) => warning.startsWith('KRAKEN_UNAVAILABLE')));
+  assert.ok(
+    coingeckoBody.warnings.some((warning) => warning.startsWith('HYPERLIQUID_UNAVAILABLE'))
+  );
+  assert.ok(!coingeckoBody.warnings.some((warning) => warning.startsWith('PYTH_UNAVAILABLE')));
+  const coingeckoCall = coingeckoFetch.calls.find((call) => call.url.includes('api.coingecko.com'));
+  assert.ok(coingeckoCall.url.includes('include_24hr_change=true'));
+  assert.ok(coingeckoCall.url.includes('include_last_updated_at=true'));
+  assert.ok(!coingeckoFetch.calls.some((call) => call.url.includes('hermes.pyth.network')));
+
+  const pythFetch = makeMockFetch({
+    'api.kraken.com': () => ({ status: 403, body: { error: ['restricted'] } }),
+    'api.hyperliquid.xyz': () => ({ status: 500, body: { error: 'down' } }),
+    'api.coingecko.com/api/v3/simple/price': () => ({ status: 429, body: { error: 'rate limited' } }),
+    'hermes.pyth.network': pythFixtureHandler
+  });
+  const pythBody = await json(
+    await handleRequest(
+      request('/x402/sol-price?symbols=SOL,BTC,ETH,USDC', { 'PAYMENT-SIGNATURE': payload }),
+      {},
+      { fetchImpl: pythFetch }
+    )
+  );
+  assert.equal(pythBody.ok, true);
+  assert.equal(pythBody.x402Ping, true);
+  assert.equal(pythBody.source, 'pyth-hermes');
+  assert.equal(pythBody.prices.SOL.priceUsd, 150.25);
+  assert.equal(pythBody.prices.SOL.confUsd, 0.05);
+  assert.equal(pythBody.prices.SOL.publishTime, 1797465600);
+  assert.equal(pythBody.prices.BTC.priceUsd, 95000.5);
+  assert.equal(pythBody.prices.BTC.confUsd, 12.5);
+  assert.equal(pythBody.prices.ETH.priceUsd, 3001.25);
+  assert.equal(pythBody.prices.ETH.confUsd, 1);
+  assert.equal(pythBody.prices.USDC.priceUsd, 0.999625);
+  assert.equal(pythBody.prices.USDC.confUsd, 0.00001);
+  assert.equal(pythBody.prices.SOL.change24hPct, null);
+  assert.equal(pythBody.prices.SOL.quoteVolume24h, null);
+  assert.ok(pythBody.warnings.some((warning) => warning.startsWith('KRAKEN_UNAVAILABLE')));
+  assert.ok(pythBody.warnings.some((warning) => warning.startsWith('HYPERLIQUID_UNAVAILABLE')));
+  assert.ok(pythBody.warnings.some((warning) => warning.startsWith('COINGECKO_UNAVAILABLE')));
+  assert.ok(!pythBody.warnings.some((warning) => warning.startsWith('PYTH_UNAVAILABLE')));
+  assert.equal(pythBody.payment.amountAtomic, '1000');
+
+  const pythCall = pythFetch.calls.find((call) => call.url.includes('hermes.pyth.network'));
+  assert.ok(pythCall.url.startsWith('https://hermes.pyth.network/v2/updates/price/latest?ids[]='));
+  assert.ok(pythCall.url.includes(encodeURIComponent(SOL_PRICE_FEEDS.SOL)));
+  assert.ok(pythCall.url.includes(encodeURIComponent(SOL_PRICE_FEEDS.BTC)));
+  assert.ok(pythCall.url.includes(encodeURIComponent(SOL_PRICE_FEEDS.ETH)));
+  assert.ok(pythCall.url.includes(encodeURIComponent(SOL_PRICE_FEEDS.USDC)));
+  assert.ok(pythCall.url.includes('parsed=true'));
+});
+
+test('sol-price honours PYTH_HERMES_BASE for the quaternary Pyth source', async () => {
+  const payload = base64Json({ x402Version: 2, payload: {} });
+  const fetchImpl = makeMockFetch({
+    'api.kraken.com': () => ({ status: 403, body: { error: ['restricted'] } }),
+    'api.hyperliquid.xyz': () => ({ status: 500, body: { error: 'down' } }),
+    'api.coingecko.com/api/v3/simple/price': () => ({ status: 429, body: { error: 'rate limited' } }),
+    'pyth-custom.example': pythFixtureHandler
+  });
+  const res = await handleRequest(
+    request('/x402/sol-price?symbols=SOL,BTC', { 'PAYMENT-SIGNATURE': payload }),
+    { PYTH_HERMES_BASE: 'https://pyth-custom.example/' },
+    { fetchImpl }
+  );
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.source, 'pyth-hermes');
+  assert.equal(body.prices.SOL.priceUsd, 150.25);
+  const pythCall = fetchImpl.calls.find((call) => call.url.includes('pyth-custom.example'));
+  assert.ok(pythCall.url.startsWith('https://pyth-custom.example/v2/updates/price/latest?ids[]='));
+});
+
+test('sol-price fails closed on invalid verification, failed settlement and dead providers', async () => {
+  const payload = base64Json({ x402Version: 2, payload: {} });
+
+  const verifyFail = makeMockFetch({
+    'api.kraken.com': krakenFixtureHandler,
+    '/verify': () => ({ status: 200, body: { isValid: false, invalidReason: 'bad_signature' } })
+  });
+  const verifyRes = await handleRequest(
+    request('/x402/sol-price?symbols=SOL,BTC', { 'PAYMENT-SIGNATURE': payload }),
+    {},
+    { fetchImpl: verifyFail }
+  );
+  assert.equal(verifyRes.status, 402);
+  assert.equal((await json(verifyRes)).invalidReason, 'bad_signature');
+  assert.ok(!verifyFail.calls.some((call) => call.url.includes('api.kraken.com')));
+  assert.ok(!verifyFail.calls.some((call) => call.url.includes('hermes.pyth.network')));
+  assert.ok(!verifyFail.calls.some((call) => call.url.endsWith('/settle')));
+
+  const settleFail = makeMockFetch({
+    'api.kraken.com': krakenFixtureHandler,
+    '/settle': () => ({ status: 500, body: { success: false, errorReason: 'settlement_unavailable' } })
+  });
+  const settleRes = await handleRequest(
+    request('/x402/sol-price?symbols=SOL,BTC', { 'PAYMENT-SIGNATURE': payload }),
+    {},
+    { fetchImpl: settleFail }
+  );
+  assert.equal(settleRes.status, 402);
+  const settleBody = await json(settleRes);
+  assert.equal(settleBody.charged, false);
+  assert.match(settleBody.error, /Settlement failed/);
+  assert.equal(settleBody.prices, undefined);
+
+  const dead = makeMockFetch({
+    'api.kraken.com': () => ({ status: 500, body: { error: ['down'] } }),
+    'api.hyperliquid.xyz': () => ({ status: 500, body: { error: 'down' } }),
+    'api.coingecko.com/api/v3/simple/price': () => ({ status: 500, body: { error: 'down' } }),
+    'hermes.pyth.network': () => ({ status: 401, body: { error: 'unauthorized' } })
+  });
+  const deadRes = await handleRequest(
+    request('/x402/sol-price?symbols=SOL,BTC', { 'PAYMENT-SIGNATURE': payload }),
+    {},
+    { fetchImpl: dead }
+  );
+  assert.equal(deadRes.status, 502);
+  const deadBody = await json(deadRes);
+  assert.equal(deadBody.charged, false);
+  assert.equal(deadBody.ok, false);
+  assert.equal(deadBody.prices, undefined, 'failed oracle must never fabricate prices');
+  assert.match(deadBody.detail, /KRAKEN_UNAVAILABLE/);
+  assert.match(deadBody.detail, /HYPERLIQUID_UNAVAILABLE/);
+  assert.match(deadBody.detail, /COINGECKO_UNAVAILABLE/);
+  assert.match(deadBody.detail, /PYTH_UNAVAILABLE/);
+  assert.ok(!dead.calls.some((call) => call.url.endsWith('/settle')));
+
+  const invalid = makeMockFetch({
+    'api.kraken.com': () => ({
+      status: 200,
+      body: { error: [], result: { SOLUSD: { c: ['not-a-number'] } } }
+    }),
+    'api.hyperliquid.xyz': () => ({ status: 200, body: { SOL: 'not-a-number' } }),
+    'api.coingecko.com/api/v3/simple/price': () => ({ status: 200, body: { solana: { usd: 'not-a-number' } } }),
+    'hermes.pyth.network': () => ({ status: 200, body: { parsed: [] } })
+  });
+  const invalidRes = await handleRequest(
+    request('/x402/sol-price?symbols=SOL,BTC', { 'PAYMENT-SIGNATURE': payload }),
+    {},
+    { fetchImpl: invalid }
+  );
+  assert.equal(invalidRes.status, 502);
+  const invalidBody = await json(invalidRes);
+  assert.equal(invalidBody.charged, false);
+  assert.equal(invalidBody.prices, undefined);
+  assert.ok(!invalid.calls.some((call) => call.url.endsWith('/settle')));
+});
+
+test('sol-price preview is free, returns two symbols and supports /api/preview alias', async () => {
+  for (const path of ['/preview/sol-price', '/api/preview/sol-price']) {
+    const fetchImpl = makeMockFetch({ 'api.kraken.com': krakenFixtureHandler });
+    const res = await handleRequest(request(path), {}, { fetchImpl });
+    assert.equal(res.status, 200, path);
+    const body = await json(res);
+    assert.equal(body.preview, true, path);
+    assert.equal(body.x402Ping, true, path);
+    assert.equal(body.source, 'kraken', path);
+    assert.deepEqual(Object.keys(body.prices), ['SOL', 'BTC'], path);
+    assert.equal(body.prices.SOL.priceUsd, 150.25, path);
+    assert.ok(
+      !fetchImpl.calls.some((call) => call.url.endsWith('/verify') || call.url.endsWith('/settle')),
+      `${path} must not touch the facilitator`
+    );
+  }
+
+  const overrideFetch = makeMockFetch({ 'api.kraken.com': krakenFixtureHandler });
+  const override = await json(await handleRequest(request('/api/preview/sol-price?symbols=eth'), {}, { fetchImpl: overrideFetch }));
+  assert.equal(override.preview, true);
+  assert.deepEqual(Object.keys(override.prices), ['ETH']);
+  assert.equal(override.prices.ETH.priceUsd, 3001.25);
+
+  const invalidFetch = makeMockFetch();
+  const invalid = await handleRequest(request('/preview/sol-price?symbols=DOGE'), {}, { fetchImpl: invalidFetch });
+  assert.equal(invalid.status, 400);
+  assert.equal((await json(invalid)).field, 'symbols');
+  assert.equal(invalidFetch.calls.length, 0);
+});
+
+test('MCP sol_price is a literal tool with $0.001 metadata and in-band payment support', async () => {
+  const fetchImpl = makeMockFetch();
+  const list = await json(
+    await handleRequest(
+      postRequest('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      {},
+      { fetchImpl }
+    )
+  );
+  assert.equal(list.result.tools.length, 12);
+  const tool = list.result.tools.find((entry) => entry.name === 'sol_price');
+  assert.ok(tool);
+  assert.equal(tool.title, 'Live Crypto Price Oracle');
+  assert.match(tool.description, /Kraken Spot -> Hyperliquid -> CoinGecko -> Pyth Hermes/);
+  assert.equal(tool._meta['solquant/x402Url'], `${BASE}/x402/sol-price`);
+  assert.equal(tool._meta['solquant/previewUrl'], `${BASE}/preview/sol-price`);
+  assert.equal(tool._meta['solquant/priceAtomic'], '1000');
+  assert.equal(tool._meta['solquant/priceUsd'], '$0.001');
+  assert.equal(tool._meta['solquant/accepts'].base.amountAtomic, '1000');
+  assert.equal(tool._meta['solquant/accepts'].solana.amountAtomic, '1000');
+  assert.deepEqual(tool.annotations, {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: true
+  });
+  assert.equal(tool.inputSchema.properties.symbols.default, 'SOL,BTC,ETH,JUP,BONK,WIF');
+
+  const call = await json(
+    await handleRequest(
+      postRequest('/mcp', {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'sol_price', arguments: { symbols: 'SOL,BTC' } }
+      }),
+      {},
+      { fetchImpl }
+    )
+  );
+  const payload = JSON.parse(call.result.content[0].text);
+  assert.equal(payload.paid.url, `${BASE}/x402/sol-price`);
+  assert.equal(payload.paid.amountAtomic, '1000');
+  assert.equal(payload.freePreview.url, `${BASE}/preview/sol-price`);
+
+  const paidFetch = makeMockFetch({ 'api.kraken.com': krakenFixtureHandler });
+  const payPayload = {
+    x402Version: 2,
+    accepted: {
+      scheme: 'exact',
+      network: CONFIG.networkV2,
+      amount: '1000',
+      asset: CONFIG.asset,
+      payTo: CONFIG.payTo
+    },
+    payload: { signature: 'mock' }
+  };
+  const paidReq = new Request(`${BASE}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'sol_price',
+        arguments: { symbols: 'SOL,BTC' },
+        _meta: { 'x402/payment': payPayload }
+      }
+    })
+  });
+  const paidRes = await handleRequest(paidReq, {}, { fetchImpl: paidFetch });
+  assert.equal(paidRes.status, 200);
+  assert.ok(paidRes.headers.get('PAYMENT-RESPONSE'));
+  const paidBody = await json(paidRes);
+  assert.equal(paidBody.result.isError, false);
+  assert.equal(paidBody.result.structuredContent.source, 'kraken');
+  assert.equal(paidBody.result.structuredContent.prices.SOL.priceUsd, 150.25);
+  assert.equal(paidBody.result.structuredContent.prices.SOL.change24hPct, 4.20279);
+  assert.equal(paidBody.result.structuredContent.payment.amountAtomic, '1000');
+  assert.ok(paidFetch.calls.some((entry) => entry.url.endsWith('/verify')));
+  assert.ok(paidFetch.calls.some((entry) => entry.url.endsWith('/settle')));
+
+  const mcpSource = await readFile(resolve(root, 'src/lib/mcp.mjs'), 'utf8');
+  assert.match(mcpSource, /Object\.freeze\(\{\s*name: "sol_price",/);
+});
+
+test('fetchJson timeout stays armed while reading the response body', async () => {
+  const fetchImpl = async (url, init) => ({
+    status: 200,
+    ok: true,
+    text: () =>
+      new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => reject(new Error('body aborted')), { once: true });
+      })
+  });
+  await assert.rejects(fetchJson(fetchImpl, 'https://example.com/slow-body', {}, 20, 0), /body aborted/);
+});
+
 test('v1.3 bundled worker contains the new routes and remains Web-standard only', async () => {
   const code = await readFile(resolve(root, 'dist/worker.mjs'), 'utf8');
   for (const needle of [
     '/x402/web-extract',
     '/x402/polymarket-intel',
     '/x402/github-intel',
+    '/x402/sol-price',
     'web_extract',
     'polymarket_intel',
     'github_intel',
+    'sol_price',
     'WE_MAX_HTML_BYTES',
     'clob.polymarket.com',
-    'api.github.com'
+    'api.github.com',
+    'api.kraken.com',
+    'api.hyperliquid.xyz',
+    'api.coingecko.com',
+    'hermes.pyth.network',
   ]) {
     assert.ok(code.includes(needle), needle);
   }
+  assert.ok(!code.includes('data-api.binance.vision'), 'Binance must be removed from the worker bundle');
+  assert.ok(code.includes('name: "sol_price"'), 'bundled worker must keep the static literal MCP tool name');
+  assert.equal(code.split('__PAGE_HTML__').length - 1, 0, 'no unresolved page placeholder in the bundle');
   assert.ok(!/from\s+['"]node:/.test(code));
   assert.ok(!/\brequire\s*\(/.test(code));
   assert.ok(!/\bimport\s*\(\s*['"]/.test(code.replace(/\/\*[\s\S]*?\*\//g, '')));

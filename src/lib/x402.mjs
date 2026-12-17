@@ -42,6 +42,10 @@ export const CONFIG = Object.freeze({
   polymarketGamma: 'https://gamma-api.polymarket.com',
   polymarketClob: 'https://clob.polymarket.com',
   githubApi: 'https://api.github.com',
+  krakenApi: 'https://api.kraken.com',
+  hyperliquidApi: 'https://api.hyperliquid.xyz',
+  coingeckoApi: 'https://api.coingecko.com',
+  pythHermes: 'https://hermes.pyth.network',
   tokenProgram: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
   token2022Program: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
 });
@@ -123,11 +127,14 @@ export function preflightResponse() {
   return new Response(null, { status: 204, headers: withCors({ 'Cache-Control': 'no-store' }) });
 }
 
-async function fetchWithTimeout(fetchImpl, url, init = {}, timeoutMs = 8000) {
+async function fetchTextWithTimeout(fetchImpl, url, init = {}, timeoutMs = 8000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort('timeout'), timeoutMs);
   try {
-    return await fetchImpl(url, { ...init, signal: controller.signal });
+    const response = await fetchImpl(url, { ...init, signal: controller.signal });
+    // Keep the timeout armed through body consumption as well as headers.
+    const text = await response.text();
+    return { response, text };
   } finally {
     clearTimeout(timer);
   }
@@ -137,8 +144,7 @@ export async function fetchJson(fetchImpl, url, init = {}, timeoutMs = 8000, ret
   let response;
   let text = '';
   for (let attempt = 0; attempt <= retries; attempt += 1) {
-    response = await fetchWithTimeout(fetchImpl, url, init, timeoutMs);
-    text = await response.text();
+    ({ response, text } = await fetchTextWithTimeout(fetchImpl, url, init, timeoutMs));
     // One short retry for transient rate limits / upstream 5xx.
     if ((response.status === 429 || response.status >= 500) && attempt < retries) {
       await new Promise((resolve) => setTimeout(resolve, 220));
@@ -156,8 +162,8 @@ export async function fetchJson(fetchImpl, url, init = {}, timeoutMs = 8000, ret
 }
 
 export async function fetchText(fetchImpl, url, init = {}, timeoutMs = 8000) {
-  const response = await fetchWithTimeout(fetchImpl, url, init, timeoutMs);
-  return { response, status: response.status, ok: response.ok, text: await response.text() };
+  const { response, text } = await fetchTextWithTimeout(fetchImpl, url, init, timeoutMs);
+  return { response, status: response.status, ok: response.ok, text };
 }
 
 function extractFeePayer(supported) {

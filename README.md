@@ -6,8 +6,8 @@
 > **1-Click Execution:** Execute swaps & cross-chain bridges directly from AI agents via [AgentRoute](https://route.monis.dpdns.org/?chain=solana&tokenIn=USDC&tokenOut=SOL&amount=100&src=solquant-gh) (`org.dpdns.monis/agentroute`).
 
 Production-grade **dual-chain x402 v2 + v1** pay-per-call quantitative
-intelligence API, deployed on **Cloudflare Workers**, plus an **MCP 2025-03-26**
-JSON-RPC discovery endpoint.
+intelligence API, deployed on **Cloudflare Workers**, with **12 paid endpoints
+from $0.001 USDC**, plus an **MCP 2025-03-26** JSON-RPC discovery endpoint.
 
 
 > **Native In-Band MCP x402 Settlement:** Call `POST https://x402.monis.dpdns.org/mcp` (`tools/call`) with `params._meta["x402/payment"]` or a `PAYMENT-SIGNATURE` header to verify, execute, and settle Base or Solana USDC in a single MCP request (verified on [402index.io](https://402index.io)).
@@ -16,10 +16,12 @@ No API keys. No accounts. No npm runtime dependencies. A signed USDC payment
 header on **Base Mainnet** or **Solana Mainnet** buys a JSON answer.
 
 v1.3.0 adds three zero-API-key, zero-marginal-cost agent utilities on top of the
-v1.2 analytics stack: **SSRF-guarded web extraction**, **Polymarket quant
-signals**, and **GitHub engineering due diligence**. Every route still returns
-explicit `provenance` + `warnings[]` instead of inventing a number when an
-upstream fails.
+v1.2 analytics stack — **SSRF-guarded web extraction**, **Polymarket quant
+signals**, and **GitHub engineering due diligence** — plus a live
+**Kraken Spot/Hyperliquid/CoinGecko/Pyth crypto price oracle with x402 payment-flow health** at
+`/x402/sol-price` ($0.001 USDC). Every route still returns explicit
+`provenance`/`warnings[]` (or source metadata) instead of inventing a number
+when an upstream fails.
 
 - Live: <https://x402.monis.dpdns.org>
 - Base Mainnet (`eip155:8453` / v1 `base`)
@@ -47,25 +49,27 @@ upstream fails.
 | `GET /x402/web-extract` | $0.015 (15000) | **SSRF-guarded** public page extraction: strict http(s) URL validation (no loopback/private/link-local/`.internal`/`.local`, no credentials), 8 s timeout, 1.5 MB raw HTML cap, clean Markdown (headings, lists, links, code, paragraphs; `<script>/<style>/<nav>/<footer>` stripped), `title`, `description`, `canonicalUrl`, top 30 deduped `links`, up to 5 structured `tables`, parsed `jsonLd`, `wordCount`, `provenance`, `warnings[]` |
 | `GET /x402/polymarket-intel` | $0.02 (20000) | Live Polymarket Gamma intelligence: `impliedYes`/`impliedNo`, `overroundBps`, best bid/ask or CLOB `spreadBps`, `volume24hr`, `liquidity`, `volumeToLiquidityRatio`, `daysToEnd`, and `opportunityFlags[]` (`WIDE_SPREAD_MM`, `HIGH_TURNOVER`, `NEAR_RESOLUTION`, `MISPRICED_OVERROUND`, `TAIL_PRICING`) with `provenance` + `warnings[]` |
 | `GET /x402/github-intel` | $0.015 (15000) | Public GitHub due diligence: stars, forks, open issues, license, default branch, `pushedAt`, `daysSinceLastCommit`, `commitCadencePerWeek`, latest release, language, topics, archived/fork flags, deterministic 0–100 `maintenanceScore` + `signals[]`, `provenance`, `warnings[]` (anonymous rate-limit aware) |
+| `GET /x402/sol-price` | $0.001 (1000) | Live spot crypto prices (USD): **Kraken Spot** `/0/public/Ticker` primary (single GET for all symbols, price, bid/ask confidence, 24h change, quote volume), **Hyperliquid Info** `/info` `{"type":"allMids"}` secondary (direct mids plus `kBONK / 1000`; USDC falls through), **CoinGecko** `/api/v3/simple/price` tertiary, **Pyth Hermes v2** quaternary. Covers `SOL,BTC,ETH,JUP,BONK,WIF` by default (up to 10 symbols including `USDC,LINK,ARB,AVAX`). Returns `priceUsd`, `confUsd`, `publishTime`, `change24hPct`, `quoteVolume24h`, top-level `source`/`timestamp`, and `x402Ping: true` payment-flow health. |
 
 Free: `GET /`, `/.well-known/x402`, `/llms.txt`, `/openapi.json`, `/api/health`,
 `/preview/pmamm`, `/preview/pq-audit`, `/preview/perps-hedge`,
 `/preview/swap-route`, `/preview/token-safety`, `/preview/token-verdict`,
 `/preview/wallet-risk`, `/preview/smart-money`, `/preview/web-extract`,
-`/preview/polymarket-intel`, `/preview/github-intel`.
+`/preview/polymarket-intel`, `/preview/github-intel`, `/preview/sol-price`
+(alias `/api/preview/sol-price`).
 
 MCP: `POST /mcp` (`initialize`, `tools/list`, `tools/call`, `ping`) advertising
 `perps_hedge`, `pmamm_quote`, `pq_audit`, `swap_route`, `token_safety`,
 `token_verdict`, `wallet_risk`, `smart_money`, `web_extract`,
-`polymarket_intel`, `github_intel` with their x402 URLs, dual-chain prices, and
-JSON input schemas.
+`polymarket_intel`, `github_intel`, `sol_price` with their x402 URLs,
+dual-chain prices, and JSON input schemas.
 
 ## Quickstart
 
 ### MCP (discover first, pay only when you call)
 
 ```sh
-# list all 11 tools with x402 URLs, dual-chain prices and JSON schemas
+# list all 12 tools with x402 URLs, dual-chain prices and JSON schemas
 curl -s -X POST https://x402.monis.dpdns.org/mcp \
   -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' \
@@ -114,6 +118,7 @@ const baseRes = await basePaidFetch(
 curl -s https://x402.monis.dpdns.org/preview/web-extract | jq '{title, wordCount, warnings}'
 curl -s 'https://x402.monis.dpdns.org/preview/polymarket-intel?limit=5' | jq '.markets[0]'
 curl -s https://x402.monis.dpdns.org/preview/github-intel | jq '{repo, maintenanceScore, signals}'
+curl -s https://x402.monis.dpdns.org/preview/sol-price | jq '{source, x402Ping, prices}'
 ```
 
 ## Protocol behaviour
@@ -149,6 +154,7 @@ src/lib/smart-money.mjs orderflow momentum, whale pressure, radar ranking
 src/lib/web-extract.mjs SSRF guard + dependency-free HTML -> Markdown extractor
 src/lib/polymarket-intel.mjs Gamma markets + CLOB spread + opportunity flags
 src/lib/github-intel.mjs GitHub repo/release/commit telemetry + maintenance score
+src/lib/sol-price.mjs   live Kraken Spot -> Hyperliquid -> CoinGecko -> Pyth Hermes oracle
 src/lib/mcp.mjs         MCP 2025-03-26 JSON-RPC discovery (tools/list, tools/call)
 src/lib/routes.mjs      route table + pre-payment query validation
 src/lib/discovery.mjs   .well-known/x402, llms.txt, OpenAPI 3.1
@@ -157,7 +163,7 @@ src/app.mjs             Request -> Response router
 src/worker.mjs          Workers entry (export default { fetch })
 src/server.mjs          local node:http dev server
 scripts/build-worker.mjs zero-dep single-file bundler
-test/solquant402.test.mjs 112 node:test cases
+test/solquant402.test.mjs 135 node:test cases
 ```
 
 ## Develop
@@ -195,7 +201,8 @@ npx wrangler deploy
   pure module on Node (median 0.085 ms/quote, 739 deterministic math ops).
 - Read-only data: Jupiter Perps, Jupiter Lite Swap, Polymarket Gamma, Solana
   public RPC, Base public RPC, DexScreener, Blockscout, Polymarket CLOB, GitHub
-  REST, and public web pages. Never asks for or stores private keys.
+  REST, Kraken Spot, Hyperliquid Info, CoinGecko, Pyth Hermes, and public web pages.
+  Never asks for or stores private keys.
 - **`web-extract` is SSRF-guarded twice.** The URL is validated before any
   payment work (scheme, credentials, loopback/private/link-local IPv4, ULA /
   link-local IPv6, `localhost`, `.local`, `.internal`, single-label and
@@ -221,6 +228,19 @@ npx wrangler deploy
   and a `rate-limited` provenance source. `repo` must match
   `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$` and contain real owner/name segments, so
   `.`/`..` path traversal is rejected with `400` before any fetch.
+- **`sol-price` uses Kraken Spot first** (`https://api.kraken.com/0/public/Ticker?pair=...`),
+  which serves all ten symbols in one keyless GET and includes bid/ask
+  confidence, 24h change and quote volume. If unavailable or incomplete, it
+  falls back to Hyperliquid Info (`POST https://api.hyperliquid.xyz/info` with
+  `{"type":"allMids"}`), which maps SOL/BTC/ETH/JUP/WIF/LINK/ARB/AVAX directly
+  and BONK via `kBONK / 1000`; USDC is intentionally not fabricated and falls
+  through to CoinGecko `/api/v3/simple/price` (`include_24hr_change=true`), then
+  Pyth Hermes v2 `/v2/updates/price/latest` with canonical mainnet feed IDs for
+  SOL/BTC/ETH/JUP/BONK/WIF/USDC/LINK/ARB/AVAX (`env.PYTH_HERMES_BASE` override
+  supported). A partial response falls back rather than mixing sources. If
+  every source fails, the route returns `502` with `charged:false` before
+  settlement. The free preview defaults to two symbols (`SOL,BTC`) and is also
+  available at `/api/preview/sol-price`.
 - **No fabricated numbers.** If an upstream fails, the affected metric is
   `null` and a machine-readable `warnings[]` entry names the source (e.g.
   `DEXSCREENER_UNAVAILABLE: ...`). `provenance.sources[]` records `live` /

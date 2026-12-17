@@ -24,7 +24,8 @@ const MCP_PREVIEW_BY_ROUTE = Object.freeze({
   'smart-money': '/preview/smart-money',
   'web-extract': '/preview/web-extract',
   'polymarket-intel': '/preview/polymarket-intel',
-  'github-intel': '/preview/github-intel'
+  'github-intel': '/preview/github-intel',
+  'sol-price': '/preview/sol-price'
 });
 
 function buildToolMeta(routePath) {
@@ -327,6 +328,30 @@ export const MCP_TOOLS = Object.freeze([
       openWorldHint: true
     },
     _meta: buildToolMeta('/x402/github-intel')
+  }),
+  Object.freeze({
+    name: "sol_price",
+    title: "Live Crypto Price Oracle",
+    description: "Live spot crypto prices in USD with Kraken Spot -> Hyperliquid -> CoinGecko -> Pyth Hermes fallback for up to 10 symbols, including publish times, 24h change and quote volume where available, plus Pyth confidence intervals. Also returns x402Ping for payment-flow health. Paid x402 endpoint: /x402/sol-price ($0.001 USDC). Free preview: /preview/sol-price.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        symbols: {
+          type: 'string',
+          pattern: '^[A-Za-z0-9]+(?:,[A-Za-z0-9]+){0,9}$',
+          default: 'SOL,BTC,ETH,JUP,BONK,WIF',
+          description: 'Comma-separated tickers (max 10): SOL, BTC, ETH, JUP, BONK, WIF, USDC, LINK, ARB, AVAX'
+        }
+      },
+      additionalProperties: false
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true
+    },
+    _meta: buildToolMeta('/x402/sol-price')
   })
 ]);
 

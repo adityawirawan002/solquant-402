@@ -19,6 +19,13 @@ import {
   PM_MAX_LIMIT
 } from './polymarket-intel.mjs';
 import { computeGithubIntel, isValidRepoSlug } from './github-intel.mjs';
+import {
+  computeSolPrice,
+  SOL_PRICE_DEFAULT_SYMBOLS,
+  SOL_PRICE_MAX_SYMBOLS,
+  SOL_PRICE_PREVIEW_SYMBOLS,
+  SOL_PRICE_SUPPORTED_SYMBOLS
+} from './sol-price.mjs';
 
 /**
  * Referral hand-off: every Solana token answer carries a direct, non-breaking
@@ -208,6 +215,32 @@ export function parseGithubIntelQuery(sp, defaults = null) {
   }
   const [owner, name] = raw.split('/');
   return { repo: `${owner}/${name}`, owner, name };
+}
+
+export function parseSolPriceQuery(sp, defaults = null) {
+  const fallback = Array.isArray(defaults?.symbols) ? defaults.symbols : SOL_PRICE_DEFAULT_SYMBOLS;
+  const raw = sp.get('symbols');
+  if (raw === null || raw === '') return { symbols: [...fallback] };
+  const parts = String(raw).split(',').map((part) => part.trim());
+  if (parts.length < 1 || parts.length > SOL_PRICE_MAX_SYMBOLS) {
+    throw new QueryError(`?symbols must contain 1..${SOL_PRICE_MAX_SYMBOLS} comma-separated tickers`, 'symbols');
+  }
+  const symbols = [];
+  const seen = new Set();
+  for (const part of parts) {
+    if (!part || !/^[A-Za-z0-9]+$/.test(part)) {
+      throw new QueryError('?symbols must be comma-separated alphanumeric tickers', 'symbols');
+    }
+    const symbol = part.toUpperCase();
+    if (!SOL_PRICE_SUPPORTED_SYMBOLS.includes(symbol)) {
+      throw new QueryError(`?symbols contains unsupported ticker: ${symbol}`, 'symbols');
+    }
+    if (!seen.has(symbol)) {
+      seen.add(symbol);
+      symbols.push(symbol);
+    }
+  }
+  return { symbols };
 }
 
 export function parseSwapQuery(sp) {
@@ -422,6 +455,30 @@ const GITHUB_EXAMPLE = {
   warnings: []
 };
 
+const SOL_PRICE_EXAMPLE = {
+  ok: true,
+  x402Ping: true,
+  source: 'kraken',
+  timestamp: '2026-12-17T00:00:00.000Z',
+  prices: {
+    SOL: {
+      priceUsd: 150.25,
+      confUsd: 0.05,
+      publishTime: 1797465600,
+      change24hPct: 4.20279,
+      quoteVolume24h: 745000000
+    },
+    BTC: {
+      priceUsd: 95000.5,
+      confUsd: 0.5,
+      publishTime: 1797465600,
+      change24hPct: 2.15108,
+      quoteVolume24h: 1880000000
+    }
+  },
+  warnings: []
+};
+
 export const ROUTES = Object.freeze({
   '/x402/perps-hedge': {
     id: 'perps-hedge',
@@ -624,6 +681,24 @@ export const ROUTES = Object.freeze({
       repo: 'owner/name (required, public repository)'
     },
     bazaar: { queryParams: { repo: 'cloudflare/workers-sdk' } }
+  },
+  '/x402/sol-price': {
+    id: 'sol-price',
+    method: 'GET',
+    path: '/x402/sol-price',
+    title: 'Crypto Price Oracle',
+    description:
+      'Live spot crypto price oracle: Kraken Spot -> Hyperliquid -> CoinGecko -> Pyth Hermes fallback for up to 10 symbols. Returns USD price, publish time, 24h change and quote volume where available, plus Pyth confidence intervals and x402 payment-flow health (x402Ping).',
+    priceAtomic: 1000,
+    priceUsd: '$0.001',
+    parseQuery: parseSolPriceQuery,
+    handler: (params, ctx) => computeSolPrice(params, ctx),
+    outputExample: SOL_PRICE_EXAMPLE,
+    query: {
+      symbols:
+        'comma-separated tickers SOL,BTC,ETH,JUP,BONK,WIF,USDC,LINK,ARB,AVAX (default SOL,BTC,ETH,JUP,BONK,WIF; max 10)'
+    },
+    bazaar: { queryParams: { symbols: 'SOL,BTC,ETH,JUP,BONK,WIF' } }
   }
 });
 
@@ -673,6 +748,10 @@ export const PREVIEWS = Object.freeze({
   '/preview/github-intel': {
     route: ROUTES['/x402/github-intel'],
     params: { repo: 'cloudflare/workers-sdk', preview: true }
+  },
+  '/preview/sol-price': {
+    route: ROUTES['/x402/sol-price'],
+    params: { symbols: SOL_PRICE_PREVIEW_SYMBOLS, preview: true }
   }
 });
 
