@@ -1208,7 +1208,10 @@ test('POST /mcp tools/call explains the paid and preview URLs; ping and errors a
   assert.equal(parseError.status, 400);
   assert.equal((await json(parseError)).error.code, -32700);
 
-  const method = await handleRequest(request('/mcp', {}, 'DELETE'), {}, { fetchImpl: makeMockFetch() });
+  const del = await handleRequest(request('/mcp', {}, 'DELETE'), {}, { fetchImpl: makeMockFetch() });
+  assert.equal(del.status, 204);
+
+  const method = await handleRequest(request('/mcp', {}, 'PUT'), {}, { fetchImpl: makeMockFetch() });
   assert.equal(method.status, 405);
 });
 

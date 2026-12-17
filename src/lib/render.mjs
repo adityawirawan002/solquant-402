@@ -210,7 +210,7 @@ X-PAYMENT-RESPONSE: &lt;same receipt, v1 clients&gt;</pre>
 
   <footer>
     <span>SOLQUANT-402 v${esc(CONFIG.version)} · MIT · zero npm runtime dependencies</span>
-    <span><a href="/.well-known/x402">/.well-known/x402</a> · <a href="/openapi.json">/openapi.json</a> · <a href="/llms.txt">/llms.txt</a></span>
+    <span><a href="/.well-known/x402">/.well-known/x402</a> · <a href="/.well-known/mcp.json">MCP</a> · <a href="/openapi.json">/openapi.json</a> · <a href="/llms.txt">/llms.txt</a> · <a href="https://glama.ai/mcp/connectors/org.dpdns.monis/solquant-402" rel="noopener">Glama MCP</a> · <a href="https://route.monis.dpdns.org" rel="noopener">AgentRoute</a></span>
   </footer>
 </div>
 </body>

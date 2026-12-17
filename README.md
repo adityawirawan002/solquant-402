@@ -2,6 +2,7 @@
 
 > **Official MCP Registry:** [`org.dpdns.monis/solquant-402`](https://registry.modelcontextprotocol.io/v0.1/servers/org.dpdns.monis%2Fsolquant-402/versions/latest) · **Remote MCP (Streamable HTTP):** `https://x402.monis.dpdns.org/mcp` · **Glama:** [Connector](https://glama.ai/mcp/connectors/org.dpdns.monis/solquant-402) · **npm stdio bridge:** `npx -y solquant-402-mcp` · **A2A Card:** [`/.well-known/agent-card.json`](https://x402.monis.dpdns.org/.well-known/agent-card.json)
 > [![SOLQUANT-402 MCP connector](https://glama.ai/mcp/connectors/org.dpdns.monis/solquant-402/badges/score.svg)](https://glama.ai/mcp/connectors/org.dpdns.monis/solquant-402)
+> [![M8ven Trust](https://m8ven.ai/badge/mcp/adityawirawan002/solquant-402)](https://m8ven.ai/mcp/adityawirawan002/solquant-402?s=readme)
 > **1-Click Execution:** Execute swaps & cross-chain bridges directly from AI agents via [AgentRoute](https://route.monis.dpdns.org/?chain=solana&tokenIn=USDC&tokenOut=SOL&amount=100&src=solquant-gh) (`org.dpdns.monis/agentroute`).
 
 Production-grade **dual-chain x402 v2 + v1** pay-per-call quantitative

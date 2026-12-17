@@ -31,6 +31,99 @@ function absolute(url, path, env) {
   return `${publicUrl(url, env)}${path}`;
 }
 
+function encodeX402MetaPayment(raw) {
+  if (typeof raw === 'string') return raw.trim();
+  if (raw && typeof raw === 'object') {
+    const bytes = new TextEncoder().encode(JSON.stringify(raw));
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+  return '';
+}
+
+async function tryHandleInbandPaidMcpCall(bodyText, request, url, env, options) {
+  let msg;
+  try {
+    msg = JSON.parse(bodyText);
+  } catch {
+    return null;
+  }
+  if (!msg || Array.isArray(msg) || msg.jsonrpc !== '2.0' || msg.method !== 'tools/call') return null;
+  const metaPay = msg.params?._meta?.['x402/payment'];
+  const hdrPaySig = request.headers.get('PAYMENT-SIGNATURE');
+  const hdrXPay = request.headers.get('X-PAYMENT');
+  const payValue = metaPay !== undefined && metaPay !== null ? encodeX402MetaPayment(metaPay) : (hdrPaySig || hdrXPay || '').trim();
+  if (!payValue) return null;
+
+  const tool = MCP_TOOLS.find((t) => t.name === msg.params?.name);
+  if (!tool) return null;
+
+  const x402Url = tool._meta?.['solquant/x402Url'];
+  if (!x402Url) return null;
+  const routePath = new URL(x402Url).pathname;
+  const qs = new URLSearchParams();
+  const toolArgs = msg.params?.arguments;
+  if (toolArgs && typeof toolArgs === 'object' && !Array.isArray(toolArgs)) {
+    for (const [k, v] of Object.entries(toolArgs)) {
+      if (v !== undefined && v !== null) qs.set(k, String(v));
+    }
+  }
+  const targetUrl = `${url.origin}${routePath}${qs.toString() ? `?${qs.toString()}` : ''}`;
+  const payHeaderName = metaPay !== undefined && metaPay !== null ? 'PAYMENT-SIGNATURE' : (hdrPaySig ? 'PAYMENT-SIGNATURE' : 'X-PAYMENT');
+  const syntheticReq = new Request(targetUrl, {
+    method: 'GET',
+    headers: { [payHeaderName]: payValue, Accept: 'application/json' }
+  });
+
+  const paidRes = await handleRequest(syntheticReq, env, options);
+  const resText = await paidRes.text();
+  let resJson;
+  try {
+    resJson = JSON.parse(resText);
+  } catch {
+    resJson = { raw: resText };
+  }
+
+  const payResp = paidRes.headers.get('PAYMENT-RESPONSE') || paidRes.headers.get('X-PAYMENT-RESPONSE');
+  const extraHeaders = {};
+  if (payResp) {
+    extraHeaders['PAYMENT-RESPONSE'] = payResp;
+    extraHeaders['X-PAYMENT-RESPONSE'] = payResp;
+  }
+
+  if (paidRes.status === 200) {
+    return jsonResponse(
+      {
+        jsonrpc: '2.0',
+        id: msg.id ?? null,
+        result: {
+          isError: false,
+          content: [{ type: 'text', text: JSON.stringify(resJson, null, 2) }],
+          structuredContent: resJson,
+          ...(payResp ? { _meta: { 'x402/payment-response': payResp } } : {})
+        }
+      },
+      200,
+      extraHeaders
+    );
+  }
+
+  return jsonResponse(
+    {
+      jsonrpc: '2.0',
+      id: msg.id ?? null,
+      result: {
+        isError: true,
+        content: [{ type: 'text', text: JSON.stringify(resJson, null, 2) }],
+        _meta: { 'x402/payment-required': resJson, httpStatus: paidRes.status }
+      }
+    },
+    200,
+    extraHeaders
+  );
+}
+
 export async function handleRequest(request, env = {}, options = {}) {
   const fetchImpl = makeFetch(options.fetchImpl);
   const method = request.method.toUpperCase();
@@ -48,6 +141,9 @@ export async function handleRequest(request, env = {}, options = {}) {
 
   // MCP is the only JSON-RPC surface: POST only, handled before the GET guard.
   if (path === '/mcp') {
+    if (method === 'DELETE') {
+      return new Response(null, { status: 204, headers: withCors({ 'Cache-Control': 'no-store' }) });
+    }
     if (method === 'GET' || method === 'HEAD') {
       return jsonResponse(
         {
@@ -72,6 +168,8 @@ export async function handleRequest(request, env = {}, options = {}) {
     } catch {
       return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: unreadable body' } }, 400);
     }
+    const inbandRes = await tryHandleInbandPaidMcpCall(body, request, url, env, options);
+    if (inbandRes) return inbandRes;
     const { status, payload } = handleMcpRequest(body);
     if (payload === null) return new Response(null, { status, headers: withCors({ 'Cache-Control': 'no-store' }) });
     return jsonResponse(payload, status);
@@ -146,7 +244,7 @@ export async function handleRequest(request, env = {}, options = {}) {
     });
   }
 
-  if (path === '/.well-known/x402') {
+  if (path === '/.well-known/x402' || path === '/.well-known/x402.json') {
     const fee = await getFeePayer(fetchImpl);
     return jsonResponse(buildDiscoveryManifest(publicUrl(url, env), fee.feePayer), 200, {
       'Cache-Control': 'public, max-age=60'
@@ -167,6 +265,73 @@ export async function handleRequest(request, env = {}, options = {}) {
     return textResponse(buildLlmsTxt(publicUrl(url, env)), 200, 'text/plain; charset=utf-8', {
       'Cache-Control': 'public, max-age=300'
     });
+  }
+
+  if (path === '/.well-known/security.txt' || path === '/security.txt') {
+    const origin = publicUrl(url, env);
+    return textResponse(
+      `Contact: https://github.com/adityawirawan002/solquant-402/security\nPreferred-Languages: en\nCanonical: ${origin}/.well-known/security.txt\nPolicy: ${origin}/llms.txt\nExpires: 2027-12-31T23:59:59Z\n`,
+      200,
+      'text/plain; charset=utf-8',
+      { 'Cache-Control': 'public, max-age=3600' }
+    );
+  }
+
+  if (path === '/sitemap.xml') {
+    const origin = publicUrl(url, env);
+    return textResponse(
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${origin}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>\n  <url><loc>${origin}/openapi.json</loc><changefreq>weekly</changefreq><priority>0.6</priority></url>\n  <url><loc>${origin}/llms.txt</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>\n</urlset>\n`,
+      200,
+      'application/xml; charset=utf-8',
+      { 'Cache-Control': 'public, max-age=3600' }
+    );
+  }
+
+  if (path === '/.well-known/mcp.json') {
+    const origin = publicUrl(url, env);
+    return jsonResponse({
+      name: 'org.dpdns.monis/solquant-402',
+      title: 'SOLQUANT-402 Dual-Chain x402 Quant Intelligence MCP',
+      version: CONFIG.version,
+      transport: 'streamable-http',
+      protocolVersion: '2025-03-26',
+      endpoint: `${origin}/mcp`,
+      auth: 'none',
+      registry: 'https://registry.modelcontextprotocol.io/v0.1/servers/org.dpdns.monis%2Fsolquant-402/versions/latest',
+      glama: 'https://glama.ai/mcp/connectors/org.dpdns.monis/solquant-402',
+      x402: `${origin}/.well-known/x402`
+    }, 200, { 'Cache-Control': 'public, max-age=300' });
+  }
+
+  if (path === '/.well-known/402index-verify.txt') {
+    return new Response('32609db4f617983d92cce302132a1c785f4fc42610f4df574e2698be2f9cb04b', {
+      status: 200,
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=300', 'access-control-allow-origin': '*' }
+    });
+  }
+  if (path === '/.well-known/glama.json') {
+    return jsonResponse({ $schema: 'https://glama.ai/mcp/schemas/connector.json', maintainers: ['adityawirawan002'] }, 200, { 'cache-control': 'public, max-age=3600' });
+  }
+  if (path === '/.well-known/agent-card.json' || path === '/.well-known/agent.json') {
+    const origin = publicUrl(url, env);
+    return jsonResponse({
+      protocolVersion: '0.3.0',
+      name: 'SOLQUANT-402',
+      description: 'Dual-chain x402 v2 quantitative intelligence & MCP server on Base Mainnet (eip155:8453) and Solana Mainnet.',
+      url: origin,
+      version: CONFIG.version,
+      provider: { organization: 'Moni', url: 'https://monis.dpdns.org' },
+      documentationUrl: `${origin}/llms.txt`,
+      capabilities: { streaming: false, pushNotifications: false, x402: true, mcp: true },
+      defaultInputModes: ['application/json', 'text/plain'],
+      defaultOutputModes: ['application/json'],
+      endpoints: { mcp: `${origin}/mcp`, openapi: `${origin}/openapi.json`, x402: `${origin}/.well-known/x402` },
+      skills: [
+        { id: 'perps-hedge', name: 'Jupiter Perps Hedge Sizing', description: 'Binary catalyst hedge and liquidation rail sizing ($0.01 USDC via x402).' },
+        { id: 'pmamm-quote', name: 'Paradigm pm-AMM Quote', description: 'Exact static/dynamic pm-AMM quote vs CPMM/LMSR and LVR ($0.005 USDC via x402).' },
+        { id: 'token-safety', name: 'SPL Token Safety & Verdict', description: 'On-chain mint/freeze/liquidity/orderflow risk scoring via x402.' }
+      ]
+    }, 200, { 'Cache-Control': 'public, max-age=300' });
   }
 
   if (path === '/openapi.json') {
