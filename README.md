@@ -1,5 +1,7 @@
 # SOLQUANT-402
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-adityawirawan002-solquant-402-c802cc4f/badge.svg)](https://www.tensorblock.co/mcp/servers/github-adityawirawan002-solquant-402-c802cc4f)
+
 > **Official MCP Registry:** [`org.dpdns.monis/solquant-402`](https://registry.modelcontextprotocol.io/v0.1/servers/org.dpdns.monis%2Fsolquant-402/versions/latest) · **Remote MCP (Streamable HTTP):** `https://x402.monis.dpdns.org/mcp` · **Glama:** [Connector](https://glama.ai/mcp/connectors/org.dpdns.monis/solquant-402) · **npm stdio bridge:** `npx -y solquant-402-mcp` · **A2A Card:** [`/.well-known/agent-card.json`](https://x402.monis.dpdns.org/.well-known/agent-card.json)
 > [![SOLQUANT-402 MCP connector](https://glama.ai/mcp/connectors/org.dpdns.monis/solquant-402/badges/score.svg)](https://glama.ai/mcp/connectors/org.dpdns.monis/solquant-402)
 > [![M8ven Trust](https://m8ven.ai/badge/mcp/adityawirawan002/solquant-402)](https://m8ven.ai/mcp/adityawirawan002/solquant-402?s=readme)
