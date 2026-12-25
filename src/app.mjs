@@ -245,6 +245,12 @@ async function handleRequestInternal(request, env = {}, options = {}) {
     });
   }
 
+  if (path === '/a94e7c3f8b214d609e5f1a3c7d82b4e6.txt') {
+    return textResponse('a94e7c3f8b214d609e5f1a3c7d82b4e6', 200, 'text/plain; charset=utf-8', {
+      'Cache-Control': 'public, max-age=3600'
+    });
+  }
+
   if (path === '/.well-known/x402' || path === '/.well-known/x402.json') {
     const fee = await getFeePayer(fetchImpl);
     return jsonResponse(buildDiscoveryManifest(publicUrl(url, env), fee.feePayer), 200, {

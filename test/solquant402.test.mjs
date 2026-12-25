@@ -3714,3 +3714,24 @@ test('landing page, llms.txt and openapi.json surface non-custodial execution ra
     assert.ok(surface.includes('npx @moni73/sharp-poly-cli'), 'Missing sharp-poly-cli CLI');
   }
 });
+
+test('IndexNow verification key and favicon routes respond 200 for GET and HEAD', async () => {
+  const fetchImpl = makeMockFetch();
+  const getKey = await handleRequest(request('/a94e7c3f8b214d609e5f1a3c7d82b4e6.txt'), {}, { fetchImpl });
+  assert.equal(getKey.status, 200);
+  assert.match(getKey.headers.get('content-type') || '', /^text\/plain; charset=utf-8/i);
+  assert.equal(await getKey.text(), 'a94e7c3f8b214d609e5f1a3c7d82b4e6');
+
+  const headKey = await handleRequest(request('/a94e7c3f8b214d609e5f1a3c7d82b4e6.txt', {}, 'HEAD'), {}, { fetchImpl });
+  assert.equal(headKey.status, 200);
+  assert.match(headKey.headers.get('content-type') || '', /^text\/plain; charset=utf-8/i);
+  assert.equal(await headKey.text(), '');
+
+  const getFav = await handleRequest(request('/favicon.ico'), {}, { fetchImpl });
+  assert.equal(getFav.status, 200);
+  assert.match(getFav.headers.get('content-type') || '', /^image\/svg\+xml/i);
+  const headFav = await handleRequest(request('/favicon.ico', {}, 'HEAD'), {}, { fetchImpl });
+  assert.equal(headFav.status, 200);
+  assert.match(headFav.headers.get('content-type') || '', /^image\/svg\+xml/i);
+  assert.equal(await headFav.text(), '');
+});
