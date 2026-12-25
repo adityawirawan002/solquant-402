@@ -3698,3 +3698,19 @@ test('v1.3 pure helpers are deterministic and reject unsafe inputs', async () =>
   assert.ok(stale.signals.includes('ARCHIVED_REPO'));
   assert.ok(stale.signals.includes('STALE_OVER_1Y'));
 });
+
+test('landing page, llms.txt and openapi.json surface non-custodial execution rail funnel links', async () => {
+  const fetchImpl = makeMockFetch();
+  const html = await (await handleRequest(request('/'), {}, { fetchImpl })).text();
+  const llms = await (await handleRequest(request('/llms.txt'), {}, { fetchImpl })).text();
+  const spec = await json(await handleRequest(request('/openapi.json'), {}, { fetchImpl }));
+
+  for (const surface of [html, llms, spec.info.description]) {
+    assert.ok(surface.includes('https://swap.monis.dpdns.org'), 'Missing Moni-Swap link');
+    assert.ok(surface.includes('npx @moni73/solana-rug-swap-mcp'), 'Missing solana-rug-swap-mcp CLI');
+    assert.ok(surface.includes('https://route.monis.dpdns.org'), 'Missing AgentRoute link');
+    assert.ok(surface.includes('npx @moni73/swap-widget'), 'Missing swap-widget CLI');
+    assert.ok(surface.includes('https://sharp.monis.dpdns.org'), 'Missing Sharp link');
+    assert.ok(surface.includes('npx @moni73/sharp-poly-cli'), 'Missing sharp-poly-cli CLI');
+  }
+});

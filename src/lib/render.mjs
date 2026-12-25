@@ -218,8 +218,16 @@ X-PAYMENT-RESPONSE: &lt;same receipt, v1 clients&gt;</pre>
 
   <footer>
     <span>SOLQUANT-402 v${esc(CONFIG.version)} · MIT · zero npm runtime dependencies</span>
-    <span><a href="/.well-known/x402">/.well-known/x402</a> · <a href="/.well-known/mcp.json">MCP</a> · <a href="/openapi.json">/openapi.json</a> · <a href="/llms.txt">/llms.txt</a> · <a href="https://glama.ai/mcp/connectors/org.dpdns.monis/solquant-402" rel="noopener">Glama MCP</a> · <a href="https://route.monis.dpdns.org" rel="noopener">AgentRoute</a></span>
+    <span><a href="/.well-known/x402">/.well-known/x402</a> · <a href="/.well-known/mcp.json">MCP</a> · <a href="/openapi.json">/openapi.json</a> · <a href="/llms.txt">/llms.txt</a> · <a href="https://glama.ai/mcp/connectors/org.dpdns.monis/solquant-402" rel="noopener">Glama MCP</a> · <a href="https://swap.monis.dpdns.org" rel="noopener">Moni-Swap</a> · <a href="https://route.monis.dpdns.org" rel="noopener">AgentRoute</a> · <a href="https://sharp.monis.dpdns.org" rel="noopener">Sharp</a></span>
   </footer>
+  <section style="margin-top:18px;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:var(--panel);font-size:12.5px">
+    <div style="color:var(--acc);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px">Non-Custodial Execution Rails &amp; Official MCPs (Zero KYC)</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px">
+      <div><a href="https://swap.monis.dpdns.org" rel="noopener"><b>Moni-Swap (Solana Rug-Shield + Jupiter Ultra V2)</b></a> — 40 bps net non-custodial swap &amp; SPL safety · <code>npx @moni73/solana-rug-swap-mcp</code></div>
+      <div><a href="https://route.monis.dpdns.org" rel="noopener"><b>AgentRoute (59-Chain Swap &amp; Bridge)</b></a> — 10 live DEX/bridge rails (20–40 bps) · <code>npx @moni73/swap-widget</code></div>
+      <div><a href="https://sharp.monis.dpdns.org" rel="noopener"><b>Sharp (Polymarket CLOB V2 &amp; UMA Radar)</b></a> — 15/5 bps non-custodial quick-trade &amp; whales · <code>npx @moni73/sharp-poly-cli</code></div>
+    </div>
+  </section>
 </div>
 </body>
 </html>`;

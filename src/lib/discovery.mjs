@@ -228,7 +228,10 @@ export function buildLlmsTxt(baseUrl = CONFIG.publicBaseUrl) {
     `- POST ${fullUrl('/mcp', baseUrl)} — MCP 2025-03-26 JSON-RPC 2.0 (\`initialize\`, \`tools/list\`, \`tools/call\`, \`ping\`)`,
     '- Official MCP Registry: `org.dpdns.monis/solquant-402` · npm stdio bridge: `npx -y solquant-402-mcp`',
     `- A2A Protocol 0.3.0 Agent Card: GET ${fullUrl('/.well-known/agent-card.json', baseUrl)}`,
-    '- Execution Rail (0.25% swap/bridge): AgentRoute MCP at `https://route.monis.dpdns.org/mcp` (`org.dpdns.monis/agentroute`)',
+    '- Execution Rails (Zero-KYC, Non-Custodial):',
+    '  - Solana Rug-Shield + Jupiter Ultra V2 (40 bps net): https://swap.monis.dpdns.org · MCP `https://swap.monis.dpdns.org/mcp` (`io.github.adityawirawan002/solana-rug-swap`) · CLI `npx @moni73/solana-rug-swap-mcp`',
+    '  - AgentRoute 59-Chain Swap & Bridge (10 rails, 20-40 bps): https://route.monis.dpdns.org · MCP `https://route.monis.dpdns.org/mcp` (`io.github.adityawirawan002/agentroute`) · CLI `npx @moni73/swap-widget`',
+    '  - Sharp Polymarket CLOB V2 & UMA OracleWatch (15/5 bps): https://sharp.monis.dpdns.org · MCP `https://sharp.monis.dpdns.org/mcp` (`io.github.adityawirawan002/sharp-polymarket`) · CLI `npx @moni73/sharp-poly-cli`',
     '- Tools: `perps_hedge`, `pmamm_quote`, `pq_audit`, `swap_route`, `token_safety`, `token_verdict`, `wallet_risk`, `smart_money`, `web_extract`, `polymarket_intel`, `github_intel`, `sol_price`',
     '',
     '## Free discovery',
@@ -429,7 +432,7 @@ export function buildOpenApi(baseUrl = CONFIG.publicBaseUrl) {
       title: 'SOLQUANT-402',
       version: CONFIG.version,
       description:
-        'Dual-chain x402 v2 + v1 USDC pay-per-call quantitative intelligence gateway (Base Mainnet eip155:8453 + Solana Mainnet) with token verdicts, wallet risk, smart-money orderflow, web extraction, Polymarket signals, GitHub due diligence, a live Kraken Spot/Hyperliquid/CoinGecko/Pyth crypto price oracle and an MCP JSON-RPC discovery endpoint. Zero API keys.',
+        'Dual-chain x402 v2 + v1 USDC pay-per-call quantitative intelligence gateway (Base Mainnet eip155:8453 + Solana Mainnet) with token verdicts, wallet risk, smart-money orderflow, web extraction, Polymarket signals, GitHub due diligence, a live Kraken Spot/Hyperliquid/CoinGecko/Pyth crypto price oracle and an MCP JSON-RPC discovery endpoint. Zero API keys. Companion non-custodial execution rails: Solana Rug-Shield + Jupiter Ultra V2 (https://swap.monis.dpdns.org, npx @moni73/solana-rug-swap-mcp), 59-chain AgentRoute swap/bridge (https://route.monis.dpdns.org, npx @moni73/swap-widget), and Polymarket CLOB V2 Sharp terminal (https://sharp.monis.dpdns.org, npx @moni73/sharp-poly-cli).',
       'x-guidance':
         'GET any /x402/* path without PAYMENT-SIGNATURE to receive HTTP 402 with a base64 PAYMENT-REQUIRED challenge advertising exact USDC payment on Solana Mainnet (solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp) and Base Mainnet (eip155:8453). Pay, then retry the same URL with PAYMENT-SIGNATURE. Every route accepts optional query parameters shown in the operation. Free previews: /preview/perps-hedge, /preview/pmamm, /preview/pq-audit, /preview/swap-route, /preview/token-safety, /preview/token-verdict, /preview/wallet-risk, /preview/smart-money, /preview/web-extract, /preview/polymarket-intel, /preview/github-intel, /preview/sol-price. MCP tools are listed at POST /mcp with tools/list.',
       contact: {
