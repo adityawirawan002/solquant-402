@@ -186,18 +186,26 @@ async function handleRequestInternal(request, env = {}, options = {}) {
       });
     }
     if (method === 'GET') {
+      const origin = publicUrl(url, env);
       return jsonResponse(
         {
           ok: true,
           service: 'solquant-402',
-          transport: 'http',
+          protocol: 'mcp-jsonrpc-2.0',
           protocolVersion: '2025-03-26',
+          transport: 'streamable-http',
+          endpoint: `${origin}/mcp`,
           method: 'POST',
+          discovery: `${origin}/.well-known/mcp.json`,
+          serverInfo: { name: 'solquant-402', version: CONFIG.version },
+          auth: 'none',
+          toolsCount: MCP_TOOLS.length,
           tools: MCP_TOOLS.map((tool) => tool.name),
-          example: { jsonrpc: '2.0', id: 1, method: 'tools/list' }
+          example: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+          usage: `Send JSON-RPC 2.0 POST requests to ${origin}/mcp (initialize, tools/list, tools/call).`
         },
         200,
-        { Allow: 'GET, POST, HEAD, OPTIONS' }
+        { 'Cache-Control': 'public, max-age=300', Allow: 'GET, POST, HEAD, OPTIONS' }
       );
     }
     if (method !== 'POST') {
@@ -392,7 +400,7 @@ async function handleRequestInternal(request, env = {}, options = {}) {
     return jsonResponse(buildOpenApi(publicUrl(url, env)), 200, { 'Cache-Control': 'public, max-age=300' });
   }
 
-  if (path === '/api/health') {
+  if (path === '/api/health' || path === '/health') {
     const fee = await getFeePayer(fetchImpl);
     return jsonResponse(
       {

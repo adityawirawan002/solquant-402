@@ -3828,3 +3828,50 @@ test('Root POST / JSON-RPC capture, HEAD /mcp, and OPTIONS / + /mcp CORS headers
     );
   }
 });
+
+test('GET/HEAD /health alias, GET /mcp discovery parity, GET/HEAD /.well-known/glama.json, and /x402/sol-price 402 gate', async () => {
+  const fetchImpl = makeMockFetch();
+
+  const getHealth = await handleRequest(request('/health'), {}, { fetchImpl });
+  assert.equal(getHealth.status, 200);
+  assert.equal(getHealth.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(getHealth.headers.get('X-Content-Type-Options'), 'nosniff');
+  const healthBody = await json(getHealth);
+  assert.equal(healthBody.ok, true);
+  assert.equal(healthBody.service, 'solquant-402');
+  assert.equal(healthBody.endpoints, 12);
+
+  const headHealth = await handleRequest(request('/health', {}, 'HEAD'), {}, { fetchImpl });
+  assert.equal(headHealth.status, 200);
+  assert.equal(headHealth.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(await headHealth.text(), '');
+
+  const getMcp = await handleRequest(request('/mcp'), {}, { fetchImpl });
+  assert.equal(getMcp.status, 200);
+  assert.equal(getMcp.headers.get('Access-Control-Allow-Origin'), '*');
+  const mcpMeta = await json(getMcp);
+  assert.equal(mcpMeta.ok, true);
+  assert.equal(mcpMeta.protocol, 'mcp-jsonrpc-2.0');
+  assert.equal(mcpMeta.transport, 'streamable-http');
+  assert.equal(mcpMeta.endpoint, `${BASE}/mcp`);
+  assert.equal(mcpMeta.method, 'POST');
+  assert.equal(mcpMeta.serverInfo?.name, 'solquant-402');
+  assert.equal(mcpMeta.toolsCount, 12);
+  assert.equal(mcpMeta.tools?.length, 12);
+
+  const getGlama = await handleRequest(request('/.well-known/glama.json'), {}, { fetchImpl });
+  assert.equal(getGlama.status, 200);
+  assert.equal(getGlama.headers.get('Access-Control-Allow-Origin'), '*');
+  const glamaBody = await json(getGlama);
+  assert.deepEqual(glamaBody.maintainers, ['adityawirawan002']);
+
+  const headGlama = await handleRequest(request('/.well-known/glama.json', {}, 'HEAD'), {}, { fetchImpl });
+  assert.equal(headGlama.status, 200);
+  assert.equal(headGlama.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(await headGlama.text(), '');
+
+  const payGate = await handleRequest(request('/x402/sol-price'), {}, { fetchImpl });
+  assert.equal(payGate.status, 402);
+  assert.ok(payGate.headers.get('PAYMENT-REQUIRED'));
+  assert.equal(payGate.headers.get('X-Content-Type-Options'), 'nosniff');
+});
