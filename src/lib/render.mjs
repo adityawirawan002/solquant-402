@@ -11,7 +11,12 @@ function esc(value) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function escHtml(value) {
+  return esc(value ?? '');
 }
 
 const PREVIEW_BY_ROUTE = Object.freeze({
@@ -60,6 +65,10 @@ export function renderLanding({ feePayer, feePayerSource, baseUrl = CONFIG.publi
     provider: { '@type': 'Organization', name: 'SOLQUANT-402' },
     documentation: `${baseUrl}/llms.txt`
   });
+  const cleanBase = String(baseUrl || CONFIG.publicBaseUrl).replace(/\/+$/, '');
+  const ogTitle = 'SOLQUANT-402 — Dual-Chain x402 Quant Intelligence';
+  const ogDesc = `Pay-per-call quantitative intelligence for Solana and Base. ${ROUTE_LIST.length} x402 v2 + v1 USDC endpoints from ${minPrice.priceUsd} USDC plus Official Streamable HTTP MCP.`;
+  const ogImage = `${cleanBase}/og/default.svg`;
 
   return `<!doctype html>
 <html lang="en">
@@ -68,6 +77,19 @@ export function renderLanding({ feePayer, feePayerSource, baseUrl = CONFIG.publi
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SOLQUANT-402 — Dual-Chain x402 Quant Intelligence</title>
 <meta name="description" content="Pay-per-call quantitative intelligence for Solana and Base. Jupiter Perps hedge sizing, exact Paradigm pm-AMM quotes, PQ account audits, live swap routing, SPL token safety, token verdicts, wallet risk, smart-money orderflow, SSRF-guarded web extraction, Polymarket signals, GitHub due diligence and a live Kraken Spot/Hyperliquid/CoinGecko/Pyth crypto price oracle with x402 payment-flow health. ${ROUTE_LIST.length} endpoints from ${esc(minPrice.priceUsd)} USDC. USDC on Base Mainnet + Solana Mainnet via x402 v2 + v1, plus an MCP JSON-RPC endpoint.">
+<link rel="canonical" href="${esc(cleanBase)}/">
+<meta property="og:title" content="${esc(ogTitle)}">
+<meta property="og:description" content="${esc(ogDesc)}">
+<meta property="og:type" content="website">
+<meta property="og:url" content="${esc(cleanBase)}/">
+<meta property="og:site_name" content="SOLQUANT-402">
+<meta property="og:image" content="${esc(ogImage)}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(ogTitle)}">
+<meta name="twitter:description" content="${esc(ogDesc)}">
+<meta name="twitter:image" content="${esc(ogImage)}">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="apple-touch-icon" href="/favicon.svg">
 <style>
@@ -234,3 +256,97 @@ X-PAYMENT-RESPONSE: &lt;same receipt, v1 clients&gt;</pre>
 }
 
 export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="18" fill="#070b0a"/><text x="50" y="68" font-size="54" font-family="monospace" fill="#34e6a0" text-anchor="middle">\u29f9</text></svg>`;
+
+export function renderOgDefaultSvg() {
+  const minPrice = ROUTE_LIST.reduce((best, r) => (BigInt(r.priceAtomic) < BigInt(best.priceAtomic) ? r : best), ROUTE_LIST[0]);
+  const brand = escHtml('SOLQUANT-402');
+  const brandSub = escHtml('DUAL-CHAIN X402 QUANT INTELLIGENCE');
+  const badge = escHtml('BASE + SOLANA USDC · X402');
+  const title1 = escHtml('Dual-Chain x402 Quant');
+  const title2Prefix = escHtml('Intelligence & ');
+  const title2Accent = escHtml('Official MCPs');
+  const subhead = escHtml('Pay-Per-Call Token Verdicts · Wallet Risk · Smart-Money Flow · pm-AMM · Live Oracles');
+  const m1Title = escHtml('X402 V2 + V1 API');
+  const m1Val = escHtml(`${ROUTE_LIST.length} Endpoints`);
+  const m1Sub = escHtml(`From $${minPrice.priceUsd} USDC · Zero API keys`);
+  const m2Title = escHtml('SETTLEMENT RAILS');
+  const m2Val = escHtml('Base + Solana');
+  const m2Sub = escHtml('Native USDC · In-band MCP payments');
+  const m3Title = escHtml('AGENT DISCOVERY');
+  const m3Val = escHtml('Streamable MCP');
+  const m3Sub = escHtml('npx solquant-402-mcp · OpenAPI + llms.txt');
+  const domain = escHtml('x402.monis.dpdns.org');
+  const footRight = escHtml('SOLANA · BASE · OFFICIAL MCP REGISTRY');
+  const ariaLabel = escHtml('SOLQUANT-402 Dual-Chain x402 Quant Intelligence and Official MCPs');
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="${ariaLabel}">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070b0a"/>
+      <stop offset="58%" stop-color="#0b1512"/>
+      <stop offset="100%" stop-color="#0c1d18"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="85%" cy="16%" r="54%">
+      <stop offset="0%" stop-color="#34e6a0" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#34e6a0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="12%" cy="88%" r="44%">
+      <stop offset="0%" stop-color="#f5c56b" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#f5c56b" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M 48 0 L 0 0 0 48" fill="none" stroke="#1b2a24" stroke-width="1" opacity="0.65"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect width="1200" height="630" fill="url(#grid)"/>
+  <rect width="1200" height="630" fill="url(#glow)"/>
+  <rect width="1200" height="630" fill="url(#glow2)"/>
+  <rect x="36" y="36" width="1128" height="558" rx="22" fill="#0c1210" fill-opacity="0.93" stroke="#1b2a24" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <g transform="translate(76, 72)">
+    <rect width="54" height="54" rx="14" fill="#070b0a" stroke="#34e6a0" stroke-width="2.2"/>
+    <path d="M16 16l22 22M16 38l9-9M29 25l9-9" stroke="#34e6a0" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="38" cy="38" r="4" fill="#f5c56b"/>
+    <text x="72" y="25" fill="#d7e4de" font-family="ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,Helvetica,Arial,sans-serif" font-size="26" font-weight="800" letter-spacing="0.02em">${brand}</text>
+    <text x="72" y="47" fill="#7c958a" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" letter-spacing="0.12em">${brandSub}</text>
+  </g>
+  <g transform="translate(806, 80)">
+    <rect width="318" height="38" rx="19" fill="#0d1f19" stroke="#34e6a0" stroke-opacity="0.55" stroke-width="1.5"/>
+    <circle cx="22" cy="19" r="5" fill="#34e6a0"/>
+    <text x="38" y="24" fill="#34e6a0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="700" letter-spacing="0.08em">${badge}</text>
+  </g>
+
+  <!-- Hero -->
+  <text x="76" y="226" fill="#d7e4de" font-family="ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,Helvetica,Arial,sans-serif" font-size="58" font-weight="800" letter-spacing="-0.03em">${title1}</text>
+  <text x="76" y="296" fill="#d7e4de" font-family="ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,Helvetica,Arial,sans-serif" font-size="58" font-weight="800" letter-spacing="-0.03em">${title2Prefix}<tspan fill="#34e6a0">${title2Accent}</tspan></text>
+  <text x="76" y="348" fill="#7c958a" font-family="ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,Helvetica,Arial,sans-serif" font-size="21" font-weight="500">${subhead}</text>
+
+  <!-- Metric Cards -->
+  <g transform="translate(76, 390)">
+    <rect width="336" height="118" rx="14" fill="#101916" stroke="#1b2a24" stroke-width="1.5"/>
+    <text x="22" y="32" fill="#7c958a" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" letter-spacing="0.1em">${m1Title}</text>
+    <text x="22" y="70" fill="#34e6a0" font-family="ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,Helvetica,Arial,sans-serif" font-size="28" font-weight="800">${m1Val}</text>
+    <text x="22" y="98" fill="#7c958a" font-family="ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,Helvetica,Arial,sans-serif" font-size="14">${m1Sub}</text>
+  </g>
+  <g transform="translate(432, 390)">
+    <rect width="336" height="118" rx="14" fill="#101916" stroke="#1b2a24" stroke-width="1.5"/>
+    <text x="22" y="32" fill="#7c958a" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" letter-spacing="0.1em">${m2Title}</text>
+    <text x="22" y="70" fill="#38bdf8" font-family="ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,Helvetica,Arial,sans-serif" font-size="28" font-weight="800">${m2Val}</text>
+    <text x="22" y="98" fill="#7c958a" font-family="ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,Helvetica,Arial,sans-serif" font-size="14">${m2Sub}</text>
+  </g>
+  <g transform="translate(788, 390)">
+    <rect width="336" height="118" rx="14" fill="#101916" stroke="#1b2a24" stroke-width="1.5"/>
+    <text x="22" y="32" fill="#7c958a" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" letter-spacing="0.1em">${m3Title}</text>
+    <text x="22" y="70" fill="#f5c56b" font-family="ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,Helvetica,Arial,sans-serif" font-size="28" font-weight="800">${m3Val}</text>
+    <text x="22" y="98" fill="#7c958a" font-family="ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,Helvetica,Arial,sans-serif" font-size="14">${m3Sub}</text>
+  </g>
+
+  <!-- Footer -->
+  <line x1="76" y1="538" x2="1124" y2="538" stroke="#1b2a24" stroke-width="1"/>
+  <text x="76" y="568" fill="#34e6a0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="16" font-weight="700">${domain}</text>
+  <text x="1124" y="568" text-anchor="end" fill="#7c958a" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" letter-spacing="0.06em">${footRight}</text>
+</svg>`;
+}

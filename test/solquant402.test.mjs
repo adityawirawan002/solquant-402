@@ -3735,3 +3735,37 @@ test('IndexNow verification key and favicon routes respond 200 for GET and HEAD'
   assert.match(headFav.headers.get('content-type') || '', /^image\/svg\+xml/i);
   assert.equal(await headFav.text(), '');
 });
+
+test('OG default SVG card, landing OG/Twitter meta tags, and Cloudflare Web Analytics CSP work cleanly', async () => {
+  const fetchImpl = makeMockFetch();
+  const getOg = await handleRequest(request('/og/default.svg'), {}, { fetchImpl });
+  assert.equal(getOg.status, 200);
+  assert.equal(getOg.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
+  assert.equal(getOg.headers.get('cache-control'), 'public, max-age=300');
+  assert.equal(getOg.headers.get('content-security-policy'), "default-src 'none'");
+  const svg = await getOg.text();
+  assert.ok(svg.includes('width="1200" height="630"'), 'SVG missing 1200x630 dimensions');
+  assert.ok(svg.includes('SOLQUANT-402'), 'SVG missing SOLQUANT-402 title');
+  assert.ok(svg.includes('x402.monis.dpdns.org'), 'SVG missing canonical domain');
+
+  const headOg = await handleRequest(request('/og/default.svg', {}, 'HEAD'), {}, { fetchImpl });
+  assert.equal(headOg.status, 200);
+  assert.equal(headOg.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
+  assert.equal(headOg.headers.get('content-security-policy'), "default-src 'none'");
+  assert.equal(await headOg.text(), '');
+
+  const postOg = await handleRequest(request('/og/default.svg', {}, 'POST'), {}, { fetchImpl });
+  assert.equal(postOg.status, 405);
+
+  const home = await handleRequest(request('/'), {}, { fetchImpl });
+  assert.equal(home.status, 200);
+  const csp = home.headers.get('content-security-policy') || '';
+  assert.ok(csp.includes('https://static.cloudflareinsights.com'), 'CSP missing CF analytics script-src');
+  assert.ok(csp.includes('https://cloudflareinsights.com'), 'CSP missing CF analytics connect-src');
+  const html = await home.text();
+  assert.ok(html.includes('<meta property="og:image" content="https://x402.monis.dpdns.org/og/default.svg">'), 'Missing og:image');
+  assert.ok(html.includes('<meta property="og:image:width" content="1200">'), 'Missing og:image:width');
+  assert.ok(html.includes('<meta property="og:image:height" content="630">'), 'Missing og:image:height');
+  assert.ok(html.includes('<meta name="twitter:card" content="summary_large_image">'), 'Missing twitter:card');
+  assert.ok(html.includes('<meta name="twitter:image" content="https://x402.monis.dpdns.org/og/default.svg">'), 'Missing twitter:image');
+});

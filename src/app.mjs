@@ -6,7 +6,7 @@
 import { CONFIG, getFeePayer, handlePaidRequest, jsonResponse, makeFetch, preflightResponse, textResponse, withCors } from './lib/x402.mjs';
 import { ROUTES, PREVIEWS } from './lib/routes.mjs';
 import { buildDiscoveryManifest, buildLlmsTxt, buildOpenApi } from './lib/discovery.mjs';
-import { renderLanding, FAVICON_SVG } from './lib/render.mjs';
+import { renderLanding, renderOgDefaultSvg, FAVICON_SVG } from './lib/render.mjs';
 import { handleMcpRequest, MCP_TOOLS } from './lib/mcp.mjs';
 
 function requestUrl(request) {
@@ -234,7 +234,21 @@ async function handleRequestInternal(request, env = {}, options = {}) {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'public, max-age=60',
         'Content-Security-Policy':
-          "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
+          "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+      })
+    });
+  }
+
+  if (path === '/og/default.svg') {
+    return new Response(renderOgDefaultSvg(), {
+      status: 200,
+      headers: withCors({
+        'Content-Type': 'image/svg+xml; charset=utf-8',
+        'Cache-Control': 'public, max-age=300',
+        'Content-Security-Policy': "default-src 'none'",
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+        'Cross-Origin-Opener-Policy': 'same-origin'
       })
     });
   }
@@ -263,7 +277,9 @@ async function handleRequestInternal(request, env = {}, options = {}) {
       status: 200,
       headers: withCors({
         'Content-Type': 'image/svg+xml; charset=utf-8',
-        'Cache-Control': 'public, max-age=86400'
+        'Cache-Control': 'public, max-age=86400',
+        'Content-Security-Policy': "default-src 'none'",
+        'X-Content-Type-Options': 'nosniff'
       })
     });
   }
