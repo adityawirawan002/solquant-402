@@ -123,8 +123,8 @@ export function textResponse(body, status = 200, contentType = 'text/plain; char
   });
 }
 
-export function preflightResponse() {
-  return new Response(null, { status: 204, headers: withCors({ 'Cache-Control': 'no-store' }) });
+export function preflightResponse(headers = {}) {
+  return new Response(null, { status: 204, headers: withCors({ 'Cache-Control': 'no-store', ...headers }) });
 }
 
 async function fetchTextWithTimeout(fetchImpl, url, init = {}, timeoutMs = 8000) {

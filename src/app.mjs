@@ -124,27 +124,68 @@ async function tryHandleInbandPaidMcpCall(bodyText, request, url, env, options) 
   );
 }
 
+const MCP_CORS_PREFLIGHT_HEADERS = Object.freeze({
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, HEAD, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id, Authorization, X-Payment, Payment-Signature'
+});
+
+async function handleMcpPostRequest(request, url, env, options) {
+  let body;
+  try {
+    body = await request.text();
+  } catch {
+    return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: unreadable body' } }, 400);
+  }
+  const inbandRes = await tryHandleInbandPaidMcpCall(body, request, url, env, options);
+  if (inbandRes) return inbandRes;
+  const { status, payload } = handleMcpRequest(body);
+  if (payload === null) return new Response(null, { status, headers: withCors({ 'Cache-Control': 'no-store' }) });
+  return jsonResponse(payload, status);
+}
+
 async function handleRequestInternal(request, env = {}, options = {}) {
   const fetchImpl = makeFetch(options.fetchImpl);
   const method = request.method.toUpperCase();
-
-  if (method === 'OPTIONS') return preflightResponse();
 
   let url;
   try {
     url = requestUrl(request);
   } catch {
+    if (method === 'OPTIONS') return preflightResponse();
     return jsonResponse({ ok: false, error: 'Invalid request URL' }, 400);
   }
 
   const path = url.pathname.replace(/\/+$/, '') || '/';
+
+  if (method === 'OPTIONS') {
+    if (path === '/' || path === '/mcp') {
+      return preflightResponse(MCP_CORS_PREFLIGHT_HEADERS);
+    }
+    return preflightResponse();
+  }
+
+  // Root JSON-RPC 2.0 capture: external MCP clients that POST / route cleanly to MCP.
+  if (path === '/' && method === 'POST') {
+    return handleMcpPostRequest(request, url, env, options);
+  }
 
   // MCP is the only JSON-RPC surface: POST only, handled before the GET guard.
   if (path === '/mcp') {
     if (method === 'DELETE') {
       return new Response(null, { status: 204, headers: withCors({ 'Cache-Control': 'no-store' }) });
     }
-    if (method === 'GET' || method === 'HEAD') {
+    if (method === 'HEAD') {
+      return new Response(null, {
+        status: 200,
+        headers: withCors({
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store',
+          Allow: 'GET, POST, HEAD, OPTIONS'
+        })
+      });
+    }
+    if (method === 'GET') {
       return jsonResponse(
         {
           ok: true,
@@ -156,23 +197,13 @@ async function handleRequestInternal(request, env = {}, options = {}) {
           example: { jsonrpc: '2.0', id: 1, method: 'tools/list' }
         },
         200,
-        { Allow: 'POST, OPTIONS' }
+        { Allow: 'GET, POST, HEAD, OPTIONS' }
       );
     }
     if (method !== 'POST') {
-      return jsonResponse({ ok: false, error: 'Method not allowed. Use POST or OPTIONS.' }, 405, { Allow: 'POST, OPTIONS' });
+      return jsonResponse({ ok: false, error: 'Method not allowed. Use GET, POST, HEAD or OPTIONS.' }, 405, { Allow: 'GET, POST, HEAD, OPTIONS' });
     }
-    let body;
-    try {
-      body = await request.text();
-    } catch {
-      return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: unreadable body' } }, 400);
-    }
-    const inbandRes = await tryHandleInbandPaidMcpCall(body, request, url, env, options);
-    if (inbandRes) return inbandRes;
-    const { status, payload } = handleMcpRequest(body);
-    if (payload === null) return new Response(null, { status, headers: withCors({ 'Cache-Control': 'no-store' }) });
-    return jsonResponse(payload, status);
+    return handleMcpPostRequest(request, url, env, options);
   }
 
   if (method !== 'GET' && method !== 'HEAD') {

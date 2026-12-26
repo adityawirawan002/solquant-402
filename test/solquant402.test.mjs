@@ -3769,3 +3769,62 @@ test('OG default SVG card, landing OG/Twitter meta tags, and Cloudflare Web Anal
   assert.ok(html.includes('<meta name="twitter:card" content="summary_large_image">'), 'Missing twitter:card');
   assert.ok(html.includes('<meta name="twitter:image" content="https://x402.monis.dpdns.org/og/default.svg">'), 'Missing twitter:image');
 });
+
+test('Root POST / JSON-RPC capture, HEAD /mcp, and OPTIONS / + /mcp CORS headers work cleanly', async () => {
+  const fetchImpl = makeMockFetch();
+
+  const initRes = await handleRequest(
+    postRequest('/', {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'verify', version: '1.0' } }
+    }),
+    {},
+    { fetchImpl }
+  );
+  assert.equal(initRes.status, 200);
+  assert.equal(initRes.headers.get('Access-Control-Allow-Origin'), '*');
+  const initBody = await json(initRes);
+  assert.equal(initBody.jsonrpc, '2.0');
+  assert.equal(initBody.id, 1);
+  assert.equal(initBody.result.serverInfo.name, 'solquant-402');
+
+  const listRes = await handleRequest(
+    postRequest('/', { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+    {},
+    { fetchImpl }
+  );
+  assert.equal(listRes.status, 200);
+  assert.equal(listRes.headers.get('Access-Control-Allow-Origin'), '*');
+  const listBody = await json(listRes);
+  assert.equal(listBody.jsonrpc, '2.0');
+  assert.equal(listBody.id, 2);
+  assert.equal(listBody.result.tools.length, 12);
+
+  const badJsonRes = await handleRequest(postRequest('/', '{not-valid-json'), {}, { fetchImpl });
+  assert.equal(badJsonRes.status, 400);
+  assert.equal((await json(badJsonRes)).error.code, -32700);
+
+  const nonRpcRes = await handleRequest(postRequest('/', { hello: 'world' }), {}, { fetchImpl });
+  assert.equal(nonRpcRes.status, 200);
+  assert.equal((await json(nonRpcRes)).error.code, -32600);
+
+  const headMcp = await handleRequest(request('/mcp', {}, 'HEAD'), {}, { fetchImpl });
+  assert.equal(headMcp.status, 200);
+  assert.equal(headMcp.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(headMcp.headers.get('Content-Type'), 'application/json');
+  assert.equal(headMcp.headers.get('Allow'), 'GET, POST, HEAD, OPTIONS');
+  assert.equal(await headMcp.text(), '');
+
+  for (const path of ['/', '/mcp']) {
+    const opt = await handleRequest(request(path, {}, 'OPTIONS'), {}, { fetchImpl });
+    assert.equal(opt.status, 204);
+    assert.equal(opt.headers.get('Access-Control-Allow-Origin'), '*');
+    assert.equal(opt.headers.get('Access-Control-Allow-Methods'), 'GET, POST, HEAD, OPTIONS');
+    assert.equal(
+      opt.headers.get('Access-Control-Allow-Headers'),
+      'Content-Type, Accept, Mcp-Session-Id, Authorization, X-Payment, Payment-Signature'
+    );
+  }
+});
